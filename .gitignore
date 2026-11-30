@@ -13,3 +13,9 @@ wheels/
 .mcp_memory/
 *.db
 reports/
+
+# Local-only / machine-specific
+scratch/
+exported_stress_test/
+.mcp.json
+.agents/mcp_config.json

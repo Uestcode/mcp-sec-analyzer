@@ -7,6 +7,13 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from .core.decorator import skill_tool
+from .core.artex_manager import (
+    call_artex_mcp_tool as _call_artex_mcp_tool,
+    ensure_artex_web as _ensure_artex_web,
+    get_artex_status as _get_artex_status,
+    get_artex_tools as _get_artex_tools,
+    stop_artex_web as _stop_artex_web,
+)
 from .skills.memory_skill import (
     clear_memory as _clear_memory,
     export_investigation_report as _export_investigation_report,
@@ -14,16 +21,23 @@ from .skills.memory_skill import (
     recall as _recall,
     remember as _remember,
 )
+from .skills.rea.apk_analyzer import analyze_apk_archive as _analyze_apk_archive
 from .skills.rea.asar import extract_asar_archive, inspect_asar
 from .skills.rea.call_graph import build_call_graph
 from .skills.rea.disassembler import disassemble_window
 from .skills.rea.dotnet import inspect_dotnet_assembly
 from .skills.rea.framework_detector import detect_framework as _detect_framework
+from .skills.rea.gemini_bridge import (
+    dispatch_to_gemini_session as _dispatch_to_gemini_session,
+    format_rea_gemini_prompt as _format_rea_gemini_prompt,
+)
 from .skills.rea.ghidra_bridge import check_ghidra_status
+from .skills.rea.pipeline import execute_rea_conveyor_pipeline as _execute_rea_conveyor_pipeline
 from .skills.rea.pseudocode import generate_pseudocode
 from .skills.rea.session import active_session
 from .skills.rea.strings_analyzer import analyze_strings as _analyze_strings
 from .skills.rea.triage import triage_file as _triage_file
+from .skills.rea.workspace_exporter import export_reconstructed_workspace as _export_reconstructed_workspace
 from .skills.rea.xrefs import find_xrefs_to_name as _find_xrefs_to_name
 from .skills.security_audit.dependencies import audit_dependencies as _audit_dependencies
 from .skills.security_audit.sast import run_sast_scan as _run_sast_scan
@@ -55,12 +69,17 @@ from .skills.incident_response.triage import (
     triage_security_incident as _triage_security_incident,
     generate_incident_comms as _generate_incident_comms,
 )
+from .skills.stress_test.checkout_load import (
+    run_checkout_stress_test as _run_checkout_stress_test,
+    generate_k6_checkout_kit as _generate_k6_checkout_kit,
+    preflight_checkout_readiness as _preflight_checkout_readiness,
+)
 
 # Initialize MCP Server instance
 server = MCPServer(
     name="mcp-sec-analyzer",
-    version="3.0.0",
-    description="Hub Unificado de Cibersegurança: REA, AppSec, OWASP, Cloud Hardening, Threat Intel e Resposta a Incidentes",
+    version="3.1.0",
+    description="Hub Unificado de Cibersegurança: REA, AppSec, OWASP, Cloud Hardening, Threat Intel, DFIR e Stress Test (k6 / Checkout)",
 )
 
 # ============================================================================
@@ -72,8 +91,19 @@ def list_skills() -> dict[str, Any]:
     """Lista as habilidades ativas, capacidades e ferramentas integradas neste servidor MCP."""
     return {
         "platform": "Unified Cybersecurity MCP Hub",
-        "total_active_skills": 8,
+        "total_active_skills": 10,
         "active_skills": [
+            {
+                "id": "stress_test",
+                "name": "Stress Test & Carga do Checkout (k6 / Estilo PicPay)",
+                "status": "active",
+                "description": "Kit k6 que simula o checkout servidor a servidor (get_sku, create_order, get_order, get_vouchers_info) na API de parceiros (core/EasyLive, moeda teste_api), com perfis smoke/pilot/full, cálculo Lei de Little e GitOps ArgoCD.",
+                "tools": [
+                    "run_checkout_stress_test",
+                    "generate_k6_checkout_kit",
+                    "preflight_checkout_readiness",
+                ],
+            },
             {
                 "id": "memory",
                 "name": "Memória Persistente Universal de Investigação e Contexto",
@@ -83,14 +113,25 @@ def list_skills() -> dict[str, Any]:
             },
             {
                 "id": "rea",
-                "name": "Engenharia Reversa Abrangente (Toolkit REA)",
+                "name": "Engenharia Reversa Unificada (Esteira Passo a Passo REA)",
                 "status": "active",
-                "description": "Desmontagem nativa de binários, grafo de chamadas, pseudocódigo, referências cruzadas (XREFs), pacotes Electron ASAR e triage de assemblies .NET.",
+                "description": "Esteira automatizada passo a passo (run_rea_pipeline), desmontagem nativa, heurística de packers, inspeção APK/XAPK, APIs sensíveis, strings/IOCs e handover ao VS Code Gemini.",
                 "tools": [
-                    "open_binary", "binary_overview", "search_strings", "list_procedures",
-                    "read_function_instructions", "get_call_graph", "procedure_pseudo_code",
-                    "find_xrefs_to_name", "detect_framework", "inspect_electron_asar",
-                    "inspect_dotnet", "rea_doctor",
+                    "run_rea_pipeline",
+                    "open_binary",
+                    "binary_overview",
+                    "search_strings",
+                    "list_procedures",
+                    "read_function_instructions",
+                    "get_call_graph",
+                    "procedure_pseudo_code",
+                    "find_xrefs_to_name",
+                    "detect_framework",
+                    "inspect_electron_asar",
+                    "inspect_dotnet",
+                    "inspect_apk_xapk",
+                    "dispatch_rea_to_gemini",
+                    "rea_doctor",
                 ],
             },
             {
@@ -140,6 +181,13 @@ def list_skills() -> dict[str, Any]:
                 "status": "active",
                 "description": "Triagem rápida de incidentes, planos de contenção, preservação de evidências e comunicados formais por público.",
                 "tools": ["triage_security_incident", "generate_incident_comms"],
+            },
+            {
+                "id": "artex_cc",
+                "name": "ARTEX-CC Pentest & Proxy Gravador",
+                "status": "active",
+                "description": "Grafo de exploração persistente em PostgreSQL 16, gestão de descobertas, proxy MITM gravador e ponte para 69 ferramentas MCP do ARTEX-CC.",
+                "tools": ["artex_status", "artex_control", "artex_call_tool"],
             },
         ],
         "extensibility": "Arquitetura modular permite adicionar novas habilidades e domínios de segurança facilmente.",
@@ -458,9 +506,113 @@ def rea_doctor() -> dict[str, Any]:
         "engine": "REA-Equivalent Agentic Reverse Engineering Suite",
         "fast_path_disassembly": "Capstone Engine v5.0 (Ativo)",
         "supported_architectures": ["x86 (32-bit)", "x64 (AMD64)", "ARM", "ARM64"],
-        "supported_formats": ["PE (Windows EXE/DLL)", "ELF (Linux)", "Mach-O (macOS)", "Electron ASAR", ".NET CLI"],
+        "supported_formats": ["PE (Windows EXE/DLL)", "ELF (Linux)", "Mach-O (macOS)", "Electron ASAR", ".NET CLI", "Android APK/XAPK"],
         "ghidra_headless": ghidra_info,
     }
+
+
+@server.tool()
+@skill_tool(skill="rea")
+def inspect_apk_xapk(file_path: str) -> dict[str, Any]:
+    """Inspeciona pacote Android APK ou XAPK (permissões, DEX bytecode, frameworks Flutter/React Native/Unity e assets).
+
+    Args:
+        file_path: Caminho completo para o arquivo .apk ou .xapk.
+    """
+    from pathlib import Path
+    p = Path(file_path).resolve()
+    if not p.exists():
+        return {"error": f"Arquivo não encontrado: {file_path}"}
+    return _analyze_apk_archive(p)
+
+
+@server.tool()
+@skill_tool(skill="rea")
+def dispatch_rea_to_gemini(file_path: str, title: str | None = None) -> dict[str, Any]:
+    """Gera e despacha prompt técnico de engenharia reversa para a sessão ativa do VS Code Gemini.
+
+    Args:
+        file_path: Caminho do arquivo binário analisado.
+        title: Título opcional da notificação da amostra.
+    """
+    from pathlib import Path
+    p = Path(file_path).resolve()
+    if not p.exists():
+        return {"error": f"Arquivo não encontrado: {file_path}"}
+
+    triage = _triage_file(str(p))
+    fw = _detect_framework(str(p))
+
+    prompt = _format_rea_gemini_prompt(
+        file_name=p.name,
+        file_path=str(p),
+        file_size_human=triage.get("file_size_human", "N/A"),
+        file_format=triage.get("format", "Generic"),
+        hashes=triage.get("hashes", {}),
+        entropy=triage.get("overall_entropy", 0.0),
+        entropy_assessment=triage.get("entropy_assessment", "N/A"),
+        framework_info=fw,
+        deep_analysis=triage.get("apk_analysis") or triage.get("pe_analysis") or triage.get("elf_analysis"),
+    )
+
+    dispatch_res = _dispatch_to_gemini_session(
+        prompt_text=prompt,
+        title=title or f"Amostra REA: {p.name}",
+    )
+    dispatch_res["generated_prompt"] = prompt
+    return dispatch_res
+
+
+@server.tool()
+@skill_tool(skill="rea")
+def run_rea_pipeline(
+    file_path: str,
+    extract_strings: bool = True,
+    disassemble_entry: bool = True,
+    dispatch_to_gemini: bool = True,
+) -> dict[str, Any]:
+    """Executa a Esteira Completa Unificada de Engenharia Reversa (REA Pipeline passo a passo).
+
+    Consolida todas as análises de engenharia reversa em uma única esteira automatizada de 8 etapas:
+      1. Ingestão, Hashing & Entropia de Shannon (detecção de packers/criptografia)
+      2. Formato de Executável & Arquitetura de CPU (PE, ELF, APK, XAPK, ASAR)
+      3. Detecção de Stack Tecnológica & Runtime (Flutter, React Native, Unity, .NET, Go, Rust, etc.)
+      4. Mitigações de Exploit & Permissões Declaradas (ASLR, DEP, CFG, Android Permissions)
+      5. Triagem de APIs Sensíveis & Chamadas Críticas (Injeção de processos, Shell, C2, Registro)
+      6. Inteligência de Strings, IOCs & Segredos (URLs, IPs, caminhos de sistema, comandos)
+      7. Desmonte Estático de Ponto de Entrada (Instruções Assembly e Opcodes via Capstone)
+      8. Handover do Copiloto IA (Gera prompt estruturado e transmite para a sessão aberta do VS Code Gemini)
+
+    Args:
+        file_path: Caminho completo para o arquivo binário ou pacote alvo (.apk, .xapk, .exe, .dll, .elf, .so, .asar).
+        extract_strings: Se deve extrair e categorizar strings e IOCs (padrão: True).
+        disassemble_entry: Se deve desmontar instruções no ponto de entrada (padrão: True).
+        dispatch_to_gemini: Se deve despachar automaticamente o prompt para o VS Code Gemini (padrão: True).
+    """
+    return _execute_rea_conveyor_pipeline(
+        file_path=file_path,
+        extract_strings_flag=extract_strings,
+        disassemble_entry_flag=disassemble_entry,
+        dispatch_to_gemini_flag=dispatch_to_gemini,
+    )
+
+
+@server.tool()
+@skill_tool(skill="rea")
+def export_reconstructed_binary_copy(
+    file_path: str,
+    open_folder: bool = True,
+) -> dict[str, Any]:
+    """Cria uma nova pasta em ~/Documentos/<Nome_da_Ferramenta>/ com a cópia pronta do arquivo (APK unificado, XAPK, EXE, ELF) e todos os arquivos reconstruídos da engenharia reversa.
+
+    Args:
+        file_path: Caminho do arquivo binário ou pacote XAPK analisado.
+        open_folder: Se deve abrir automaticamente a pasta gerada em Documentos (padrão: True).
+    """
+    return _export_reconstructed_workspace(
+        file_path=file_path,
+        open_folder=open_folder,
+    )
 
 
 # ============================================================================
@@ -821,6 +973,226 @@ def generate_incident_comms(
     )
 
 
+# ============================================================================
+# SKILL: STRESS TEST & CHECKOUT LOAD TESTING (k6 / PicPay-Style Partner API)
+# ============================================================================
+
+@server.tool()
+@skill_tool(skill="stress_test")
+def run_checkout_stress_test(
+    base_url: str = "https://stg.easylive.com.br",
+    currency_prefix: str = "teste_api",
+    sku_ids: str = "1042,1043,1044",
+    api_login: str = "",
+    api_password: str = "",
+    profile: str = "smoke",
+    checkouts_count: int = 15,
+    sku_qty: int = 1,
+    email_domain: str = "loadtest.easylive.com.br",
+    email_pool_size: int = 0,
+    cpf_pool: str = "",
+    order_id_prefix: str = "77",
+    run_id: str = "",
+    request_timeout: str = "15s",
+    pre_vus: int = 0,
+    max_vus: int = 0,
+    allow_picpay_prefix: bool = False,
+    execution_mode: str = "live_execute",
+    scenario_mode: str = "standard_checkout",
+    conversion_rate_pct: float = 10.0,
+    hotspot_sku_id: str = "",
+    duration_minutes: float = 0.0,
+) -> dict[str, Any]:
+    """Executa automaticamente o Teste de Carga do Checkout (estilo PicPay / k6) na API de parceiros (core/EasyLive).
+
+    Dispara automaticamente as requisições HTTP reais de cada checkout servidor a servidor:
+    1) get_sku: GET /<currency_prefix>/products/sku/:id (2 ou 3 vezes; a última seleciona o SKU comprado)
+    2) create_order: POST /<currency_prefix>/orders (com partner_order_id numérico único de 18 dígitos)
+    3) get_order: GET /<currency_prefix>/orders/:id
+    4) get_vouchers_info: GET /<currency_prefix>/orders/:id/vouchers_info
+
+    Cenários suportados (scenario_mode):
+    - 'production_read_only': PRODUÇÃO SEGURA COM CONSULTA: Consulta de produtos (GET /products/sku/:id) + Consulta de pedidos (GET /orders/:id e vouchers_info). ESTRITAMENTE 0 POST /orders, 0 reservas de estoque, 0 vouchers reais e 0 locks. Permitido em produção.
+    - 'catalog_browsing_only': PRODUÇÃO SEGURA: 100% navegação de catálogo (GET /products/sku/:id), 0 pedidos criados. Permitido em produção.
+    - 'standard_checkout': Fluxo padrão de checkout (100% dos usuários compram).
+    - 'black_friday_funnel': Funil Navegação vs Compra (ex: 90% navegam 2..4 SKUs e 10% compram).
+    - 'flash_sale_hotspot': Venda Relâmpago / Contenção (100% das VUs disputam o mesmo SKU hotspot).
+    - 'multi_currency': Múltiplos parceiros concorrentes simultâneos (ex: 'teste_api, santander_esfera, itau_shop').
+
+    Args:
+        base_url: Host alvo sem o prefixo da moeda (ex: 'https://stg.easylive.com.br' ou 'https://catalogo.easylive.com.br').
+        currency_prefix: Prefixo aberto da moeda ou lista separada por vírgula (ex: 'teste_api, santander_esfera, itau_shop').
+        sku_ids: IDs de ticket separados por vírgula (ex: '47602,47728,47738').
+        api_login: Login Basic Auth da moeda na API de parceiros (no modo multi-parceiros, aceita lista 'l1, l2' ou mapeamento 'moeda1:l1, moeda2:l2', ou lido de <MOEDA>_API_LOGIN).
+        api_password: Senha Basic Auth da moeda na API de parceiros (no modo multi-parceiros, aceita lista 'p1, p2' ou mapeamento 'moeda1:p1, moeda2:p2', ou lida de <MOEDA>_API_PASSWORD).
+        profile: Perfil de carga: 'smoke' (3m, 5/min), 'pilot' (37m, até 80/min), 'full' (1h57m, pico 400/min) ou 'black_friday' (40m, pico 600/min).
+        checkouts_count: Taxa de sessões/checkouts por minuto (ex: 300 sessões/min). O teste roda de forma persistente distribuindo essa taxa a cada minuto durante o tempo do cenário selecionado.
+        sku_qty: Quantidade de itens por pedido (padrão: 1).
+        email_domain: Domínio dos e-mails de teste (ex: 'loadtest.easylive.com.br').
+        email_pool_size: 0 cria um e-mail/usuário novo por pedido; N reaproveita N endereços.
+        cpf_pool: CPFs separados por vírgula (vazio usa gerador com dígitos verificadores válidos).
+        order_id_prefix: Prefixo numérico de 1 a 4 dígitos à frente do RUN_ID (padrão: '77').
+        run_id: Identificador da rodada no formato UTC yymmddHHMM (gerado automaticamente se vazio).
+        request_timeout: Timeout por requisição HTTP (padrão: '15s').
+        pre_vus: Sobrescreve VUs concorrentes calculados pela Lei de Little (0 = automático).
+        max_vus: Sobrescreve maxVUs calculado pela Lei de Little (0 = automático).
+        allow_picpay_prefix: Trava contra pedidos e estornos reais na moeda picpay (padrão: False).
+        execution_mode: 'live_execute' (padrão: executa automaticamente todos os pedidos via HTTP) ou 'simulate_only'.
+        scenario_mode: 'production_read_only' (produção segura: produtos + pedidos), 'catalog_browsing_only' (produção segura: catálogo), 'standard_checkout', 'black_friday_funnel', 'flash_sale_hotspot' ou 'multi_currency'.
+        conversion_rate_pct: Taxa de conversão de compras no funil (padrão: 10.0%).
+        hotspot_sku_id: SKU específico para disputa de estoque e contenção na Venda Relâmpago (vazio usa o 1º SKU).
+        duration_minutes: Duração em minutos da execução persistente (0 = usa a duração nominal do perfil: black_friday=40m, pilot=37m, smoke=3m, full=117m).
+    """
+    return _run_checkout_stress_test(
+        base_url=base_url,
+        currency_prefix=currency_prefix,
+        sku_ids=sku_ids,
+        api_login=api_login,
+        api_password=api_password,
+        profile=profile,
+        checkouts_count=checkouts_count,
+        sku_qty=sku_qty,
+        email_domain=email_domain,
+        email_pool_size=email_pool_size,
+        cpf_pool=cpf_pool,
+        order_id_prefix=order_id_prefix,
+        run_id=run_id,
+        request_timeout=request_timeout,
+        pre_vus=pre_vus,
+        max_vus=max_vus,
+        allow_picpay_prefix=allow_picpay_prefix,
+        execution_mode=execution_mode,
+        scenario_mode=scenario_mode,
+        conversion_rate_pct=conversion_rate_pct,
+        hotspot_sku_id=hotspot_sku_id,
+        duration_minutes=duration_minutes,
+    )
+
+
+@server.tool()
+@skill_tool(skill="stress_test")
+def generate_k6_checkout_kit(
+    output_dir: str = "",
+    default_profile: str = "smoke",
+    default_base_url: str = "https://stg.easylive.com.br",
+    default_currency_prefix: str = "teste_api",
+    hold_seconds: int = 1800,
+) -> dict[str, Any]:
+    """Gera o kit completo k6 de teste de carga do checkout (checkout.js, k8s/job.yaml e kustomization.yaml).
+
+    Produz o script k6 validado para a versão 2.3.0, o manifesto Kubernetes com ExternalSecret e Job imutável
+    (sem ttlSecondsAfterFinished nem Replace=true para compatibilidade com ArgoCD selfHeal) e o kustomization.yaml.
+
+    Args:
+        output_dir: Diretório opcional onde salvar os arquivos gerados em disco (vazio apenas retorna o código).
+        default_profile: Perfil padrão configurado no Job ('smoke', 'pilot' ou 'full').
+        default_base_url: URL base padrão configurada no manifesto ('https://stg.easylive.com.br').
+        default_currency_prefix: Moeda padrão ('teste_api').
+        hold_seconds: Segundos que o pod aguarda após o término para cópia de /results via kubectl cp (padrão: 1800).
+    """
+    return _generate_k6_checkout_kit(
+        output_dir=output_dir,
+        default_profile=default_profile,
+        default_base_url=default_base_url,
+        default_currency_prefix=default_currency_prefix,
+        hold_seconds=hold_seconds,
+    )
+
+
+@server.tool()
+@skill_tool(skill="stress_test")
+def preflight_checkout_readiness(
+    environment: str = "stg",
+    profile: str = "pilot",
+    currency_prefix: str = "teste_api",
+    stock_control_type: str = "not_controlled",
+    available_stock: int = 9999,
+    sku_qty: int = 1,
+    has_other_partner_prices: bool = False,
+    email_domain_discard_configured: bool = True,
+    webhook_disabled_on_currency: bool = True,
+    ip_whitelisted_on_currency: bool = True,
+    kong_rate_limit_exception_applied: bool = False,
+    cloudflare_and_wazuh_allowlisted: bool = False,
+    mysql_maintenance_and_backup_clear: bool = True,
+    cleanup_script_ready: bool = True,
+) -> dict[str, Any]:
+    """Audita o checklist de pré-requisitos bloqueantes e operacionais antes da rodada de carga em stg ou prd.
+
+    Valida estoque do ticket (not_controlled vs quantity 1,2x), isolamento de preço contra notificações para
+    itau_shop/shopping_livelo, proteção contra hard bounces na SendGrid, rate-limit de 1000 req/min/IP do Kong,
+    allowlist Cloudflare/Wazuh, janela de manutenção/backup do MySQL sem HA (SAT 05:00 UTC) e script de limpeza.
+
+    Args:
+        environment: Ambiente alvo ('stg' ou 'prd').
+        profile: Perfil planejado ('smoke', 'pilot' ou 'full').
+        currency_prefix: Moeda configurada ('teste_api' ou 'picpay').
+        stock_control_type: Tipo de controle de estoque do ticket ('not_controlled' ou 'quantity').
+        available_stock: Estoque disponível informado no catálogo (padrão: 9999).
+        sku_qty: Quantidade de itens por pedido (padrão: 1).
+        has_other_partner_prices: True se o ticket tiver preço ativo na itau_shop ou shopping_livelo.
+        email_domain_discard_configured: True se o bypass de e-mail ou domínio MX de descarte estiver ativo.
+        webhook_disabled_on_currency: True se order.status webhook estiver desligado na teste_api.
+        ip_whitelisted_on_currency: True se o IP do gerador estiver liberado em ip_whitelisting_for_api.
+        kong_rate_limit_exception_applied: True se a exceção no limit-demo-pub (1000 req/min/IP) estiver ativa.
+        cloudflare_and_wazuh_allowlisted: True se o IP de saída estiver em allowlist na Cloudflare e Wazuh-Block-IP.
+        mysql_maintenance_and_backup_clear: True se fora da manutenção SAT 05:00 UTC e backup 04:00 UTC concluído.
+        cleanup_script_ready: True se o script de limpeza de banco revisado pelo DBA estiver pronto.
+    """
+    return _preflight_checkout_readiness(
+        environment=environment,
+        profile=profile,
+        currency_prefix=currency_prefix,
+        stock_control_type=stock_control_type,
+        available_stock=available_stock,
+        sku_qty=sku_qty,
+        has_other_partner_prices=has_other_partner_prices,
+        email_domain_discard_configured=email_domain_discard_configured,
+        webhook_disabled_on_currency=webhook_disabled_on_currency,
+        ip_whitelisted_on_currency=ip_whitelisted_on_currency,
+        kong_rate_limit_exception_applied=kong_rate_limit_exception_applied,
+        cloudflare_and_wazuh_allowlisted=cloudflare_and_wazuh_allowlisted,
+        mysql_maintenance_and_backup_clear=mysql_maintenance_and_backup_clear,
+        cleanup_script_ready=cleanup_script_ready,
+    )
+
+
+# ============================================================================
+# SKILL: ARTEX-CC AUTONOMOUS PENTEST & TRAFFIC PROXY
+# ============================================================================
+
+@server.tool()
+@skill_tool(skill="artex_cc")
+def artex_status() -> dict[str, Any]:
+    """Retorna o status completo da plataforma ARTEX-CC (binário v0.9.0, PostgreSQL portátil, Web UI :9400, Proxy MITM :8788, certificado CA e resumo do grafo)."""
+    return _get_artex_status()
+
+
+@server.tool()
+@skill_tool(skill="artex_cc")
+def artex_control(action: str = "start") -> dict[str, Any]:
+    """Inicia ou para os serviços do ARTEX-CC (PostgreSQL 16.16 + Web UI localhost:9400 + Proxy MITM gravador localhost:8788).
+
+    Args:
+        action: 'start' para garantir PostgreSQL + Web UI/Proxy ativos, ou 'stop' para encerrar o serviço web/proxy.
+    """
+    if action.lower() == "stop":
+        return _stop_artex_web()
+    return _ensure_artex_web()
+
+
+@server.tool()
+@skill_tool(skill="artex_cc")
+def artex_call_tool(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Executa qualquer uma das 69 ferramentas MCP do ARTEX-CC (ex: graph_overview, insert_assets, report_finding, traffic_search) via HTTP MCP local.
+
+    Args:
+        tool_name: Nome exato da ferramenta ARTEX-CC (ex: 'graph_overview', 'list_assets', 'list_findings').
+        arguments: Dicionário JSON com os argumentos da ferramenta selecionada.
+    """
+    return _call_artex_mcp_tool(tool_name=tool_name, arguments=arguments or {})
+
+
 def main() -> None:
     """Run MCP server over standard I/O."""
     server.run(transport="stdio")
@@ -828,3 +1200,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

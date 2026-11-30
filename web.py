@@ -46,14 +46,23 @@ def main():
     args = parser.parse_args()
 
     import uvicorn
+    from mcp_sec_analyzer.core.artex_manager import ensure_artex_web
+
+    artex_state = ensure_artex_web()
+    artex_msg = (
+        f"Online ({artex_state.get('web_url')} | Proxy: {artex_state.get('proxy_url') or 'OFF'})"
+        if artex_state.get("running")
+        else f"Offline ({artex_state.get('error', 'não inicializado')})"
+    )
 
     url = f"http://{args.host}:{args.port}"
     print("=" * 66)
     print(" 🛡️  UNIFIED CYBERSECURITY MCP HUB - WEB DASHBOARD")
     print("=" * 66)
     print(f" * Web Interface:    {url}")
-    print(" * Active Tools:     36 Registered Tools across 8 Skills")
-    print(" * Persistent Store: SQLite (.mcp_memory/unified_memory.db)")
+    print(f" * ARTEX-CC Pentest: {artex_msg}")
+    print(" * Active Tools:     48+ Registered Tools + 69 ARTEX-CC MCP Tools")
+    print(" * Persistent Store: SQLite (.mcp_memory/unified_memory.db) + PG16")
     print(" * OSINT Engine:     Maigret v0.6.6 (3,000+ sites)")
     print("=" * 66)
     print(" Press Ctrl+C to stop the web server.\n")

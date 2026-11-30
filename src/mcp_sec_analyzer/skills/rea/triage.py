@@ -62,6 +62,11 @@ def identify_magic(file_path: Path) -> dict[str, Any]:
     if header[:4] in (b"\xca\xfe\xba\xbe", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf"):
         return {"format": "Mach-O", "description": "Apple Mach-O Binary or Java Bytecode"}
     if header.startswith(b"PK\x03\x04"):
+        suffix = file_path.suffix.lower()
+        if suffix == ".apk":
+            return {"format": "APK", "description": "Android Package File (APK)"}
+        if suffix == ".xapk":
+            return {"format": "XAPK", "description": "Android Split Application Package (XAPK)"}
         return {"format": "ZIP", "description": "ZIP Archive / JAR / APK / Office OpenXML"}
     if header.startswith(b"dex\n"):
         return {"format": "DEX", "description": "Android Dalvik Executable"}
@@ -310,8 +315,47 @@ def triage_file(target_path: str) -> dict[str, Any]:
     path = Path(target_path).resolve()
     if not path.exists():
         return {"error": f"Path not found: {target_path}"}
-    if not path.is_file():
-        return {"error": f"Target is not a file: {target_path}"}
+
+    # Support directory containing split APKs / XAPK components
+    if path.is_dir():
+        from .apk_analyzer import analyze_split_apk_folder
+        apk_files = sorted(path.glob("*.apk"))
+        has_manifest = (path / "manifest.json").exists()
+        if apk_files or has_manifest:
+            apk_res = analyze_split_apk_folder(path)
+            total_size = sum(f.stat().st_size for f in path.iterdir() if f.is_file())
+            # Calculate overall entropy from samples
+            sample_data = b""
+            for f in sorted(path.iterdir()):
+                if f.is_file() and f.suffix.lower() in (".apk", ".json", ".obb"):
+                    try:
+                        with f.open("rb") as fp:
+                            sample_data += fp.read(512 * 1024)
+                    except Exception:
+                        pass
+                    if len(sample_data) >= 2 * 1024 * 1024:
+                        break
+            overall_entropy = calculate_entropy(sample_data)
+
+            # Base APK or manifest file hashes
+            base_apk = next((f for f in apk_files if "base" in f.name.lower()), apk_files[0] if apk_files else None)
+            hashes = calculate_hashes(base_apk) if base_apk else {"sha256": "N/A", "md5": "N/A", "sha1": "N/A"}
+
+            return {
+                "file_name": path.name,
+                "file_path": str(path),
+                "is_directory": True,
+                "is_split_apk_folder": True,
+                "file_size_bytes": total_size,
+                "file_size_human": f"{total_size / (1024 * 1024):.2f} MB" if total_size >= 1048576 else f"{total_size / 1024:.2f} KB",
+                "hashes": hashes,
+                "overall_entropy": overall_entropy,
+                "entropy_assessment": "Standard (XAPK Split Bundle Consolidado)",
+                "format": "XAPK",
+                "description": f"Pacote Android XAPK Dividido ({len(apk_files)} arquivos APK unidos)",
+                "apk_analysis": apk_res,
+            }
+        return {"error": f"O diretório '{target_path}' não é um arquivo e não contém arquivos .apk divididos."}
 
     file_size = path.stat().st_size
     hashes = calculate_hashes(path)
@@ -350,5 +394,17 @@ def triage_file(target_path: str) -> dict[str, Any]:
             result["elf_analysis"] = analyze_elf(path)
         except Exception as e:
             result["elf_analysis_error"] = str(e)
+    elif magic["format"] in ("APK", "XAPK", "ZIP") or path.suffix.lower() in (".apk", ".xapk"):
+        try:
+            from .apk_analyzer import analyze_apk_archive
+            import zipfile
+            if zipfile.is_zipfile(str(path)):
+                apk_res = analyze_apk_archive(path)
+                if not apk_res.get("error") and (apk_res.get("manifest_analysis") or apk_res.get("dex_files") or apk_res.get("inner_apks") or path.suffix.lower() in (".apk", ".xapk")):
+                    result["format"] = "XAPK" if (path.suffix.lower() == ".xapk" or apk_res.get("is_xapk")) else "APK"
+                    result["description"] = "Android Application Package (APK / XAPK)"
+                    result["apk_analysis"] = apk_res
+        except Exception as e:
+            result["apk_analysis_error"] = str(e)
 
     return result

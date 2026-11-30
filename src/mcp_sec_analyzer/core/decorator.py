@@ -139,6 +139,19 @@ def _default_summarizer(skill: str, tool_name: str, args: dict[str, Any], result
     if tool_name == "generate_incident_comms":
         return f"Incident Comms: rendered advisory for audience '{result.get('audience')}'"
 
+    # Stress Test & Load Testing summarizers
+    if tool_name == "run_checkout_stress_test":
+        cap = result.get("capacity_and_vus", {})
+        return (
+            f"Checkout Stress Test [{result.get('profile', 'smoke').upper()}]: "
+            f"run_id={result.get('run_id')}, ~{cap.get('estimated_orders', 0)} orders, "
+            f"VUs={cap.get('pre_allocated_vus')}/{cap.get('max_vus')}"
+        )
+    if tool_name == "generate_k6_checkout_kit":
+        return f"Generated k6 Checkout Kit (checkout.js, k8s/job.yaml, kustomization.yaml) - k6 v{result.get('k6_version', '2.3.0')}"
+    if tool_name == "preflight_checkout_readiness":
+        return f"Preflight Readiness [{result.get('environment')}/{result.get('profile')}]: {result.get('verdict')}"
+
     # Memory specific summarizers
     if tool_name == "remember":
         return f"Saved [{result.get('category', 'note').upper()}]: '{result.get('title')}' (tags: {result.get('tags')})"
@@ -150,3 +163,4 @@ def _default_summarizer(skill: str, tool_name: str, args: dict[str, Any], result
         return "Generated full investigation dossier/report"
 
     return f"Executed {tool_name} under skill '{skill}'"
+

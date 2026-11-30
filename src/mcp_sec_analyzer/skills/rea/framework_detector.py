@@ -23,8 +23,33 @@ def detect_framework(target_path: str) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
     recommended_workflow: list[str] = []
 
-    # 1. Electron / Node.js detection
+    # 1. Electron / Node.js detection or Split APK / XAPK folder
     if is_dir:
+        # Check for XAPK / Split APKs folder
+        apk_files = list(path.glob("*.apk"))
+        if apk_files or (path / "manifest.json").exists():
+            from .apk_analyzer import analyze_split_apk_folder
+            apk_data = analyze_split_apk_folder(path)
+            findings.append({
+                "framework": "Android XAPK / Split APKs Bundle",
+                "confidence": "High",
+                "details": f"Pacote com {apk_data.get('total_splits_joined', len(apk_files))} arquivos divididos consolidados",
+            })
+            for fw in apk_data.get("frameworks_detected", []):
+                findings.append({
+                    "framework": fw["name"],
+                    "confidence": "High",
+                    "details": fw["details"],
+                })
+                recommended_workflow.append(fw["reverse_advice"])
+            if not apk_data.get("frameworks_detected"):
+                findings.append({
+                    "framework": "Android Dalvik / ART Native",
+                    "confidence": "High",
+                    "details": f"Aplicativo com {apk_data.get('total_dex_count', 1)} DEX e {len(apk_data.get('native_libraries', {}))} ABIs nativas.",
+                })
+                recommended_workflow.append("Descompilar DEX principal com Jadx e inspecionar bibliotecas .so com Ghidra.")
+
         asar_files = list(path.rglob("*.asar"))
         if asar_files:
             findings.append({
@@ -42,6 +67,26 @@ def detect_framework(target_path: str) -> dict[str, Any]:
                 "details": "Direct Electron resource package",
             })
             recommended_workflow.append("Extract with ASAR extractor to recover source code directly.")
+        elif path.suffix.lower() in (".apk", ".xapk"):
+            try:
+                from .apk_analyzer import analyze_apk_archive
+                apk_data = analyze_apk_archive(path)
+                for fw in apk_data.get("frameworks_detected", []):
+                    findings.append({
+                        "framework": fw["name"],
+                        "confidence": "High",
+                        "details": fw["details"],
+                    })
+                    recommended_workflow.append(fw["reverse_advice"])
+                if not apk_data.get("frameworks_detected"):
+                    findings.append({
+                        "framework": "Android Dalvik / ART Native",
+                        "confidence": "High",
+                        "details": f"Aplicativo Android com {apk_data.get('total_dex_count', 1)} arquivo(s) DEX",
+                    })
+                    recommended_workflow.append("Descompilar DEX para Java / Kotlin utilizando JADX ou CFR.")
+            except Exception:
+                pass
 
     # 2. Binary inspection for executables/libraries
     target_file = path if not is_dir else None

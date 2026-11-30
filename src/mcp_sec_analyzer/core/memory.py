@@ -151,6 +151,24 @@ class UniversalMemory:
                 (skill, now, session_id),
             )
 
+    def record_event(
+        self,
+        skill: str,
+        tool_name: str,
+        parameters: dict[str, Any],
+        status: str = "success",
+        summary: str = "",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Alias for log_activity compatible with advanced audit logs."""
+        self.log_activity(
+            skill=skill,
+            tool_name=tool_name,
+            arguments=parameters,
+            summary=summary,
+            status=status.lower(),
+        )
+
     def remember(
         self,
         title: str,

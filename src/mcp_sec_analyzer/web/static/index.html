@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=4.2">
+  <link rel="stylesheet" href="/static/style.css?v=6.5">
 </head>
 <body class="cyber-theme">
   <!-- Cyber Background Ambient Glows -->
@@ -17,46 +17,48 @@
 
   <!-- Main App Shell -->
   <div class="app-layout">
-    <!-- Top Navigation Header -->
+    <!-- Top Navigation Header (Clean, Single-Line, Balanced) -->
     <header class="top-nav" role="banner">
-      <div class="nav-brand">
-        <div class="brand-logo-hex">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="logo-icon">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="M12 8v4"/>
-            <path d="M12 16h.01"/>
-          </svg>
+      <div class="nav-left-group">
+        <div class="nav-brand">
+          <div class="brand-logo-hex">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="logo-icon">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="M12 8v4"/>
+              <path d="M12 16h.01"/>
+            </svg>
+          </div>
+          <div class="brand-titles">
+            <h1 class="brand-title">CYBERSHIELD <span class="neon-text">MCP HUB</span></h1>
+            <span class="brand-subtitle">Engenharia Reversa (REA), SOC Workbench & OSINT</span>
+          </div>
         </div>
-        <div class="brand-titles">
-          <h1 class="brand-title">CYBERSHIELD <span class="neon-text">MCP HUB</span></h1>
-          <span class="brand-subtitle">Console Executável de Cibersegurança & OSINT</span>
-        </div>
-      </div>
 
-      <!-- Quick Metrics & Status -->
-      <div class="nav-center-stats">
         <div class="status-indicator-pill" id="server-status-pill">
           <span class="pulse-dot"></span>
-          <span id="server-status-text">Conectando ao Hub...</span>
+          <span id="server-status-text">Online</span>
         </div>
-        <div class="stat-chip" id="stat-tools-count">
-          <span class="stat-number">36</span>
+
+        <div class="stat-chip" id="stat-tools-count" style="display: none;">
+          <span class="stat-number">42</span>
           <span class="stat-label">Ferramentas</span>
         </div>
-        <div class="stat-chip" id="stat-skills-count">
-          <span class="stat-number">8</span>
-          <span class="stat-label">Habilidades</span>
-        </div>
-        <div class="stat-chip highlight-chip" id="stat-maigret-badge" title="Maigret OSINT v0.6.6 Integrado">
-          <span class="chip-icon">🔎</span>
-          <span class="chip-text">Maigret OSINT 8077+ Sites</span>
+        <div class="stat-chip" id="stat-skills-count" style="display: none;">
+          <span class="stat-number">9</span>
+          <span class="stat-label">Skills</span>
         </div>
       </div>
 
-      <!-- Header Navigation Tabs -->
+      <!-- Center: Main View Switcher Segmented Control -->
       <nav class="nav-views" aria-label="Navegação Principal">
-        <button class="nav-tab-btn active" id="tab-btn-workbench" data-view="workbench">
+        <button class="nav-tab-btn active" id="tab-btn-rea" data-view="rea">
+          <span class="btn-icon">🔬</span> REA Studio (APK / XAPK / EXE)
+        </button>
+        <button class="nav-tab-btn" id="tab-btn-workbench" data-view="workbench">
           <span class="btn-icon">⚡</span> Workbench SOC
+        </button>
+        <button class="nav-tab-btn" id="tab-btn-artex" data-view="artex">
+          <span class="btn-icon">🎯</span> ARTEX-CC Pentest (69)
         </button>
         <button class="nav-tab-btn" id="tab-btn-timeline" data-view="timeline">
           <span class="btn-icon">📜</span> Linha do Tempo
@@ -66,20 +68,31 @@
         </button>
       </nav>
 
-      <!-- Stealth Mode & Onion Node Pill -->
-      <div class="nav-stealth-wrapper">
+      <!-- Right: Operational Quick Controls -->
+      <div class="nav-right-controls">
+        <button type="button" class="quick-nav-chip" id="stat-stress-badge" onclick="window.selectToolByName('run_checkout_stress_test')" title="Abrir Stress Test Checkout (k6)">
+          <span>🔥</span>
+          <span>Stress k6</span>
+        </button>
+
         <button type="button" class="stealth-pill-btn" id="btn-stealth-modal" title="Configurar Camuflagem de Tráfego / Nó Onion (Tor)">
-          <span class="stealth-icon-wrapper"><span class="stealth-icon">🧅</span></span>
-          <span class="stealth-label">Modo Stealth</span>
+          <span class="stealth-icon">🧅</span>
+          <span class="stealth-label">Stealth</span>
           <span class="stealth-badge-status off" id="stealth-status-badge">OFF</span>
+        </button>
+
+        <button type="button" class="proxy-pill-btn" id="btn-proxy-pool-modal" title="Configurar Pool de Proxies Rotativos">
+          <span class="proxy-icon">🔄</span>
+          <span class="proxy-label">Proxies</span>
+          <span class="proxy-badge-status off" id="proxy-pool-status-badge">OFF</span>
         </button>
       </div>
     </header>
 
     <!-- Main Content Area -->
     <main class="main-workspace" id="main-content">
-      <!-- VIEW 1: WORKBENCH SOC (Default Interactive Execution) -->
-      <section class="view-panel active-panel" id="view-workbench" aria-label="Painel de Ferramentas">
+      <!-- VIEW 1: WORKBENCH SOC -->
+      <section class="view-panel" id="view-workbench" aria-label="Painel de Ferramentas">
         <!-- Sidebar: Skill Filters & Tool Explorer -->
         <aside class="tools-sidebar" id="tools-sidebar">
           <!-- Sidebar Header & Toggle -->
@@ -87,7 +100,7 @@
             <div class="sidebar-title-info">
               <span class="sidebar-title-icon">📂</span>
               <span class="sidebar-title-heading">Catálogo de Ferramentas</span>
-              <span class="sidebar-badge-count" id="sidebar-badge-count">36</span>
+              <span class="sidebar-badge-count" id="sidebar-badge-count">41</span>
             </div>
             <button type="button" class="btn-sidebar-toggle" id="btn-sidebar-toggle" title="Recolher / Expandir Menu Lateral" aria-label="Recolher ou Expandir Menu">
               <span class="sidebar-toggle-arrow" id="sidebar-toggle-arrow">◀</span>
@@ -122,21 +135,33 @@
               <div class="tool-breadcrumb-bar">
                 <button type="button" class="btn-expand-sidebar-pill" id="btn-expand-sidebar-pill" title="Expandir catálogo de ferramentas">
                   <span class="pill-icon">📂</span>
-                  <span class="pill-text">Ver todas as 36 ferramentas</span>
+                  <span class="pill-text">Ver todas as 39 ferramentas</span>
                   <span class="pill-arrow">▶</span>
                 </button>
-                <span class="skill-category-badge" id="active-tool-skill-badge">OSINT</span>
+                <span class="skill-category-badge" id="active-tool-skill-badge">STRESS</span>
               </div>
               <div class="tool-title-row">
                 <h2 class="active-tool-title" id="active-tool-name">Selecione uma Ferramenta</h2>
               </div>
               <p class="active-tool-desc" id="active-tool-description">
-                Escolha uma das 36 ferramentas no menu lateral para visualizar seus parâmetros, gerar exemplos e executar consultas em tempo real.
+                Escolha uma das 39 ferramentas no menu lateral para visualizar seus parâmetros, gerar exemplos e executar consultas em tempo real.
               </p>
             </div>
 
             <!-- Dynamic Form Container -->
             <div class="tool-form-container">
+              <!-- Scenario Presets Bar (Shown when tool has scenario_presets) -->
+              <div class="tool-presets-banner" id="tool-presets-banner" style="display: none; margin-bottom: 14px; padding: 10px 14px; background: rgba(249, 115, 22, 0.08); border: 1px solid rgba(249, 115, 22, 0.3); border-radius: 8px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                  <div style="font-size: 11.5px; font-weight: 700; color: #f97316; display: flex; align-items: center; gap: 6px;">
+                    <span>⚡ Pré-configurações de Cenário:</span>
+                  </div>
+                  <div id="preset-chips-container" style="display: flex; flex-wrap: wrap; gap: 6px;">
+                    <!-- Preset chips injected dynamically -->
+                  </div>
+                </div>
+              </div>
+
               <form id="dynamic-tool-form" class="dynamic-tool-form" onsubmit="return false;">
                 <div class="form-fields-grid" id="form-fields-grid">
                   <!-- Dynamically populated parameters form -->
@@ -144,15 +169,26 @@
 
                 <!-- Form Controls & Actions -->
                 <div class="form-actions-bar">
-                  <div class="left-actions">
+                  <div class="left-actions" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <button type="button" class="btn-secondary" id="btn-prefill-example">
                       <span class="btn-icon">✨</span> Preencher Exemplo
                     </button>
+                    <!-- Preset dropdown selector -->
+                    <select id="preset-example-select" class="form-select" style="display: none; max-width: 320px; font-size: 11px; height: 38px; padding: 0 10px; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(249, 115, 22, 0.45); color: #f97316; font-weight: 600; border-radius: 6px; cursor: pointer;">
+                      <option value="">⚡ Escolher Cenário para Preencher...</option>
+                    </select>
                     <button type="button" class="btn-ghost" id="btn-clear-form">
                       <span class="btn-icon">↺</span> Limpar
                     </button>
+                    <a href="/api/stress-test/export-kit" download="stress_test_analistas.zip" class="btn-secondary" id="btn-export-stress-kit" style="display: none; text-decoration: none; align-items: center; gap: 6px; background: rgba(30, 41, 59, 0.9); border: 1px solid #38bdf8; color: #38bdf8; font-weight: 600; padding: 0 12px; height: 38px; border-radius: 6px;" title="Baixar Kit Completo (Python, k6, Docker, README) em .zip para compartilhar com analistas">
+                      <span class="btn-icon">📦</span> Baixar Kit Analistas (.zip)
+                    </a>
                   </div>
-                  <div class="right-actions">
+                  <div class="right-actions" style="display: flex; gap: 8px; align-items: center;">
+                    <button type="button" class="btn-danger" id="btn-stop-execution" style="display: none; background: #dc2626; color: #fff; border: 1px solid #ef4444; font-weight: 700; padding: 0 16px; height: 38px; border-radius: 6px; cursor: pointer; box-shadow: 0 0 14px rgba(239, 68, 68, 0.45); align-items: center; gap: 6px;">
+                      <span class="btn-icon">⛔</span>
+                      <span id="btn-stop-text">PARAR TESTE (STOP)</span>
+                    </button>
                     <button type="button" class="btn-primary" id="btn-execute-tool">
                       <span class="btn-icon" id="btn-exec-icon">🚀</span>
                       <span id="btn-exec-text">Executar Ferramenta</span>
@@ -198,6 +234,7 @@
 
             <!-- Output Body Containers -->
             <div class="results-body">
+              <div id="live-stress-hud-container" style="display: none; padding: 12px 14px 0 14px;"></div>
               <!-- Visual Smart View (Card renderings for Maigret, TLS, SAST, etc.) -->
               <div class="output-tab-content active" id="output-view-visual">
                 <div class="empty-state-card" id="output-empty-state">
@@ -211,10 +248,11 @@
                   <h3>Nenhuma execução realizada ainda</h3>
                   <p>Escolha uma ferramenta à esquerda, clique em <strong>Preencher Exemplo</strong> e aperte <strong>Executar Ferramenta</strong> para ver os resultados e inteligência coletada.</p>
                   <div class="recommended-tools-chips">
+                    <span class="rec-chip" onclick="window.selectToolByName('run_checkout_stress_test')">🔥 Stress Test Checkout (k6)</span>
+                    <span class="rec-chip" onclick="window.selectToolByName('generate_k6_checkout_kit')">📦 Kit k6 + K8s Job</span>
+                    <span class="rec-chip" onclick="window.selectToolByName('preflight_checkout_readiness')">✅ Checklist Pré-Carga</span>
                     <span class="rec-chip" onclick="window.selectToolByName('search_username_maigret')">🔎 Maigret OSINT</span>
                     <span class="rec-chip" onclick="window.selectToolByName('inspect_http_headers')">🛡️ HTTP Headers</span>
-                    <span class="rec-chip" onclick="window.selectToolByName('map_mitre_attack')">🎯 MITRE ATT&CK</span>
-                    <span class="rec-chip" onclick="window.selectToolByName('scan_secrets')">🔑 Scan Segredos</span>
                   </div>
                 </div>
 
@@ -247,6 +285,7 @@
             <div class="timeline-actions">
               <select id="timeline-skill-filter" class="form-select-sm">
                 <option value="">Todas as Habilidades</option>
+                <option value="stress_test">Stress Test & Carga Checkout (k6)</option>
                 <option value="osint_recon">OSINT Recon (Maigret)</option>
                 <option value="security_audit">Security Audit & SAST</option>
                 <option value="appsec">AppSec & OWASP</option>
@@ -293,6 +332,430 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 4: REA STUDIO & BINARY UPLOAD LAB (Purpose-Built 2-Pane Studio) -->
+      <section class="view-panel active-panel" id="view-rea" aria-label="REA Studio & Upload de Binários">
+        <div class="rea-workspace-layout">
+          <!-- LEFT PANE: Ingestão, Splits XAPK, Copiloto Gemini & Histórico -->
+          <aside class="rea-sidebar-pane">
+            <!-- Studio Brand Header -->
+            <div class="rea-pane-header">
+              <div class="rea-header-badge">
+                <span class="badge-dot pulse"></span>
+                <span>ENGENHARIA REVERSA UNIFICADA</span>
+              </div>
+              <h2 class="rea-pane-title">🔬 REA Studio</h2>
+              <p class="rea-pane-subtitle">
+                Suba um binário único ou os <strong>3–6 arquivos divididos do XAPK</strong> para junção automática e esteira de 8 etapas.
+              </p>
+            </div>
+
+            <!-- 1. Smart Dropzone & Multi-Split Selector -->
+            <div class="rea-upload-card" id="rea-dropzone">
+              <div class="rea-dropzone-inner">
+                <div class="rea-drop-top-row">
+                  <div class="rea-drop-icon-wrapper">
+                    <span class="rea-drop-icon">📦</span>
+                  </div>
+                  <div class="rea-drop-text-col">
+                    <h3 class="rea-drop-title">Arraste o Binário ou Splits XAPK</h3>
+                    <p class="rea-drop-desc">Une automaticamente <code>base.apk</code> + <code>config.*.apk</code> + <code>manifest.json</code></p>
+                  </div>
+                </div>
+
+                <div class="rea-format-badges">
+                  <span class="format-pill">📱 APK / XAPK</span>
+                  <span class="format-pill">📦 Pasta Splits (3-6 arq)</span>
+                  <span class="format-pill">🪟 PE (.EXE/.DLL)</span>
+                  <span class="format-pill">🐧 ELF / .SO</span>
+                  <span class="format-pill">⚛️ .ASAR</span>
+                </div>
+
+                <!-- Hidden Inputs for Files and Full Directory -->
+                <input type="file" id="rea-file-input" style="display: none;" multiple accept=".apk,.xapk,.exe,.dll,.elf,.so,.bin,.asar,.zip,.json,.obb">
+                <input type="file" id="rea-folder-input" style="display: none;" webkitdirectory directory multiple>
+
+                <div class="rea-upload-btn-group">
+                  <button type="button" class="btn-primary rea-select-btn" id="btn-select-rea-file" title="Selecionar 1 arquivo ou múltiplos splits (Ctrl+Clique)">
+                    <span>📄</span> Selecionar Arquivo(s)
+                  </button>
+                  <button type="button" class="btn-secondary rea-folder-btn" id="btn-select-rea-folder" title="Selecionar a pasta inteira contendo os 3-6 arquivos do XAPK">
+                    <span>📁</span> Pasta XAPK
+                  </button>
+                </div>
+
+                <!-- Selected File / Bundle Preview -->
+                <div class="rea-file-selected-info" id="rea-selected-file-info" style="display: none;">
+                  <div class="selected-file-meta">
+                    <span class="file-icon">📦</span>
+                    <div class="selected-file-text">
+                      <span class="file-name" id="rea-selected-file-name">app.apk</span>
+                      <span class="file-size" id="rea-selected-file-size">(0 KB)</span>
+                    </div>
+                  </div>
+                  <button type="button" class="btn-primary btn-sm" id="btn-start-rea-upload">
+                    <span>⚡</span> Analisar
+                  </button>
+                </div>
+
+                <!-- Upload & Analysis Progress Bar -->
+                <div class="rea-progress-container" id="rea-upload-progress" style="display: none;">
+                  <div class="rea-progress-header">
+                    <span id="rea-progress-status-text">Consolidando e analisando...</span>
+                    <span id="rea-progress-percent">0%</span>
+                  </div>
+                  <div class="rea-progress-track">
+                    <div class="rea-progress-bar" id="rea-progress-fill" style="width: 0%;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. VS Code Gemini Copilot Card -->
+            <div class="gemini-integration-banner" id="gemini-banner">
+              <div class="gemini-banner-top">
+                <div class="gemini-avatar">✨</div>
+                <div class="gemini-banner-meta">
+                  <div class="gemini-status-tag" id="gemini-status-tag">
+                    <span class="badge-dot pulse-green"></span>
+                    <span>COPILOTO VS CODE GEMINI</span>
+                  </div>
+                  <h4 class="gemini-banner-title" id="gemini-banner-title">Ponte de IA Pronta</h4>
+                </div>
+              </div>
+              <p class="gemini-banner-desc" id="gemini-banner-desc">
+                Ao finalizar a esteira, o dossiê técnico consolidado é enviado automaticamente para a sessão aberta do Gemini no VS Code.
+              </p>
+              <div class="gemini-banner-actions">
+                <button type="button" class="btn-primary btn-sm" id="btn-copy-gemini-prompt" title="Copiar dossiê para a área de transferência">
+                  <span>📋</span> Copiar Prompt
+                </button>
+                <button type="button" class="btn-secondary btn-sm" id="btn-redispatch-gemini" title="Reenviar prompt para a sessão do VS Code">
+                  <span>🚀</span> Reenviar
+                </button>
+                <button type="button" class="btn-secondary btn-sm" id="btn-toggle-prompt-preview" title="Visualizar o prompt completo gerado">
+                  <span>👁️</span> Ver Prompt
+                </button>
+              </div>
+              <button type="button" class="btn-export-copy-cta" id="btn-sidebar-export-copy" title="Abre uma nova pasta em ~/Documentos com o nome da ferramenta, cópia pronta unificada e código reconstruído">
+                <span>📦</span> Copiar Arquivo &amp; Criar Pasta em Documentos
+              </button>
+            </div>
+
+            <!-- 3. Recent Samples & Split Bundles History -->
+            <div class="rea-history-card" id="rea-recent-ribbon">
+              <div class="rea-history-header">
+                <span class="ribbon-label">📂 Amostras & Pacotes Recentes</span>
+                <button type="button" class="btn-icon-sm" id="btn-refresh-rea-history" title="Atualizar lista de amostras">
+                  🔄
+                </button>
+              </div>
+              <div class="recent-chips-list" id="rea-recent-chips-list">
+                <span class="recent-placeholder">Carregando histórico de amostras...</span>
+              </div>
+            </div>
+
+            <!-- 4. Granular Workbench Shortcuts -->
+            <div class="rea-workbench-jump-bar">
+              <span class="jump-label">⚡ Ações Granulares no Workbench:</span>
+              <div class="jump-buttons-grid">
+                <button type="button" class="btn-secondary btn-xs" id="btn-jump-run-pipeline">
+                  <span>⚙️</span> Re-executar
+                </button>
+                <button type="button" class="btn-secondary btn-xs" id="btn-jump-open-binary">
+                  <span>📂</span> open_binary
+                </button>
+                <button type="button" class="btn-secondary btn-xs" id="btn-jump-search-strings">
+                  <span>🔍</span> Strings
+                </button>
+                <button type="button" class="btn-secondary btn-xs" id="btn-jump-detect-framework">
+                  <span>🧩</span> Stack
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- RIGHT MAIN STAGE: Veredito Executivo, Stepper 1-8 & Esteira Passo a Passo -->
+          <div class="rea-main-stage" id="rea-main-stage">
+            <!-- Empty / Welcome Guide (Shown only when no sample is loaded yet) -->
+            <div class="rea-empty-stage" id="rea-empty-stage" style="display: none;">
+              <div class="empty-stage-hero">
+                <div class="empty-stage-icon">🔬</div>
+                <h3>Esteira Unificada de Engenharia Reversa (8 Etapas)</h3>
+                <p>
+                  Selecione um arquivo binário ou uma <strong>pasta XAPK (3 a 6 arquivos divididos)</strong> na coluna à esquerda.
+                  O sistema unirá automaticamente o <code>base.apk</code>, os splits de arquitetura (<code>config.arm64_v8a.apk</code>), densidade e manifesto, executando as 8 etapas abaixo em sequência:
+                </p>
+                <div class="empty-stage-steps-preview">
+                  <div class="preview-step-item"><span>1️⃣</span><div><strong>Ingestão & Entropia</strong><small>Hashes MD5/SHA-256, cálculo de Shannon e união de splits</small></div></div>
+                  <div class="preview-step-item"><span>2️⃣</span><div><strong>Formato & Splits XAPK</strong><small>Mapeamento de base.apk, ABIs nativas (.so) e recursos</small></div></div>
+                  <div class="preview-step-item"><span>3️⃣</span><div><strong>Stack & Framework</strong><small>Detecção de Flutter, React Native, Unity IL2CPP, .NET ou C++</small></div></div>
+                  <div class="preview-step-item"><span>4️⃣</span><div><strong>Mitigações & Permissões</strong><small>Flags do AndroidManifest, ASLR/DEP/PIE e permissões críticas</small></div></div>
+                  <div class="preview-step-item"><span>5️⃣</span><div><strong>Superfície de APIs</strong><small>Imports nativos, bibliotecas .so e chamadas de injeção/C2</small></div></div>
+                  <div class="preview-step-item"><span>6️⃣</span><div><strong>Strings & IOCs</strong><small>Extração de URLs, IPs, comandos de shell e chaves</small></div></div>
+                  <div class="preview-step-item"><span>7️⃣</span><div><strong>Desmonte Capstone</strong><small>Instruções Assembly do Entry Point ou sumário DEX</small></div></div>
+                  <div class="preview-step-item"><span>8️⃣</span><div><strong>Copiloto VS Code Gemini</strong><small>Dossiê técnico injetado automaticamente na sessão ativa</small></div></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Active Analysis Results -->
+            <div class="rea-results-container" id="rea-results-container" style="display: none;">
+              <!-- Sticky Top Executive Verdict & Stepper -->
+              <div class="rea-stage-top-sticky">
+                <div class="rea-verdict-card" id="rea-verdict-card">
+                  <div class="verdict-score-col">
+                    <div class="score-circle-wrapper" id="verdict-score-circle">
+                      <span class="score-value" id="verdict-score-val">100</span>
+                      <span class="score-label">POSTURA</span>
+                    </div>
+                  </div>
+                  <div class="verdict-info-col">
+                    <div class="verdict-badge-row">
+                      <span class="verdict-risk-badge" id="verdict-risk-badge">LIMPO</span>
+                      <span class="verdict-steps-badge">8 de 8 Etapas Concluídas</span>
+                      <span class="verdict-format-badge" id="verdict-file-format">XAPK</span>
+                    </div>
+                    <h3 class="verdict-headline" id="verdict-headline">Esteira Unificada de Engenharia Reversa Finalizada</h3>
+                    <p class="verdict-summary" id="verdict-summary-text">Todos os 8 passos de triagem, inspeção estrutural, auditoria de segurança e desmonte foram executados.</p>
+                  </div>
+                  <div class="verdict-metrics-col">
+                    <div class="v-metric">
+                      <span class="v-metric-label">Alertas Críticos</span>
+                      <span class="v-metric-val danger" id="verdict-critical-count">0</span>
+                    </div>
+                    <div class="v-metric">
+                      <span class="v-metric-label">Avisos Heurísticos</span>
+                      <span class="v-metric-val warning" id="verdict-warning-count">0</span>
+                    </div>
+                    <div class="v-metric">
+                      <span class="v-metric-label">Copiloto Gemini</span>
+                      <span class="v-metric-val success" id="verdict-gemini-status">Conectado ✨</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Interactive 8-Step Quick Navigation Bar & Controls -->
+                <div class="conveyor-toolbar-bar">
+                  <div class="conveyor-stepper-pills" id="conveyor-stepper-pills">
+                    <!-- Populated dynamically with 1..8 step pills -->
+                  </div>
+                  <div class="conveyor-actions">
+                    <button type="button" class="btn-export-copy-toolbar" id="btn-export-rea-copy" title="Cria uma pasta em ~/Documentos/<Nome_da_Ferramenta> com a cópia pronta do arquivo (APK unificado / EXE), código reconstruído e explicação de como funciona">
+                      <span>📦</span> Copiar Arquivo &amp; Criar Projeto em Documentos
+                    </button>
+                    <button type="button" class="btn-secondary btn-xs" id="btn-expand-all-steps" title="Expandir todas as 8 etapas">
+                      <span>📂</span> Expandir Tudo
+                    </button>
+                    <button type="button" class="btn-secondary btn-xs" id="btn-collapse-all-steps" title="Recolher todas as etapas">
+                      <span>📁</span> Recolher Tudo
+                    </button>
+                    <button type="button" class="btn-secondary btn-xs" id="btn-toggle-all-explanations">
+                      <span>💡</span> Explicações Didáticas
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Expandable Exported Copy & Reconstructed Workspace Card -->
+              <div class="rea-export-copy-drawer" id="rea-export-copy-drawer" style="display: none;"></div>
+
+              <!-- Expandable Prompt Preview Drawer -->
+              <div class="gemini-prompt-preview-drawer" id="gemini-prompt-preview-drawer" style="display: none;">
+                <div class="prompt-drawer-header">
+                  <span>✨ Dossiê Formatado Transmitido ao VS Code Gemini:</span>
+                  <span class="drawer-copy-hint">Injetado automaticamente no contexto da sessão ativa</span>
+                </div>
+                <pre class="gemini-prompt-code" id="gemini-prompt-text"></pre>
+              </div>
+
+              <!-- List of 8 Pipeline Steps (Dynamically Populated) -->
+              <div class="conveyor-steps-list" id="conveyor-steps-list">
+                <div class="loading-placeholder">Carregando etapas da esteira...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: ARTEX-CC PENTEST & MCP PLATFORM -->
+      <section class="view-panel" id="view-artex" aria-label="ARTEX-CC Pentest & Proxy Platform">
+        <div class="artex-workspace-container">
+          <!-- Top Infrastructure & Control Banner -->
+          <div class="artex-hero-card">
+            <div class="artex-hero-left">
+              <div class="artex-brand-row">
+                <span class="artex-version-badge" id="artex-version-badge">ARTEX-CC v0.9.0</span>
+                <span class="artex-status-pill" id="artex-pg-pill">🐘 PG16: Verificando...</span>
+                <span class="artex-status-pill" id="artex-web-pill">🌐 Web UI :9400</span>
+                <span class="artex-status-pill" id="artex-proxy-pill">🔀 Proxy MITM :8788</span>
+                <span class="artex-status-pill" id="artex-mcp-pill">🧩 69 MCP Tools</span>
+                <span class="artex-status-pill" id="artex-agy-pill">🤖 Antigravity: Conectando...</span>
+              </div>
+              <h2 class="artex-hero-title">🎯 ARTEX-CC Autonomous Pentest &amp; Traffic Recorder</h2>
+              <p class="artex-hero-subtitle">
+                Grafo de exploração persistente em PostgreSQL 16, captura HTTPS MITM gravadora (<code>127.0.0.1:8788</code>) e 69 ferramentas MCP integradas ao seu ambiente e a este Dashboard.
+              </p>
+            </div>
+            <div class="artex-hero-actions">
+              <a href="http://127.0.0.1:9400" target="_blank" rel="noopener noreferrer" class="btn-primary btn-sm" id="btn-open-artex-webui">
+                <span>🌐</span> Abrir Web UI ARTEX (:9400)
+              </a>
+              <button type="button" class="btn-secondary btn-sm" id="btn-artex-start">
+                <span>▶️</span> Iniciar / Reiniciar
+              </button>
+              <button type="button" class="btn-secondary btn-sm" id="btn-artex-stop">
+                <span>⏹️</span> Parar
+              </button>
+              <a href="/api/artex/ca-cert" class="btn-secondary btn-sm" id="btn-artex-ca-cert" download="artex-mitmproxy-ca-cert.pem">
+                <span>🔐</span> Baixar CA HTTPS
+              </a>
+              <button type="button" class="btn-secondary btn-sm" id="btn-artex-copy-mcp">
+                <span>📋</span> Config MCP
+              </button>
+            </div>
+          </div>
+
+          <!-- Engagement Goal & Live Graph Overview Row -->
+          <div class="artex-overview-grid">
+            <div class="artex-card">
+              <div class="artex-card-header">
+                <h3>🧭 Grafo de Exploração Ativo (<code>graph_overview</code>)</h3>
+                <button type="button" class="btn-secondary btn-xs" id="btn-artex-refresh">🔄 Atualizar</button>
+              </div>
+              <div class="artex-kpi-grid" id="artex-kpi-grid">
+                <div class="artex-kpi"><span class="kpi-label">Objetivo Atual</span><span class="kpi-val" id="artex-kpi-goal">—</span></div>
+                <div class="artex-kpi"><span class="kpi-label">Status</span><span class="kpi-val" id="artex-kpi-status">—</span></div>
+                <div class="artex-kpi"><span class="kpi-label">Fatos</span><span class="kpi-val" id="artex-kpi-facts">0</span></div>
+                <div class="artex-kpi"><span class="kpi-label">Descobertas</span><span class="kpi-val danger" id="artex-kpi-findings">0</span></div>
+                <div class="artex-kpi"><span class="kpi-label">Intents Abertas</span><span class="kpi-val" id="artex-kpi-intents">0</span></div>
+                <div class="artex-kpi"><span class="kpi-label">Gaps Cobertura</span><span class="kpi-val" id="artex-kpi-gaps">0</span></div>
+              </div>
+              <pre class="artex-mini-json" id="artex-overview-json">Aguardando leitura do grafo ARTEX-CC...</pre>
+            </div>
+
+            <div class="artex-card">
+              <div class="artex-card-header">
+                <h3>🚀 Novo Engagement / Alvo de Pentest</h3>
+              </div>
+              <form id="artex-engagement-form" class="artex-eng-form">
+                <div class="form-group">
+                  <label class="form-label" for="artex-eng-goal">Objetivo do Pentest</label>
+                  <input type="text" id="artex-eng-goal" class="form-input" placeholder="Ex: Pentest api.empresa.com com foco em auth e IDOR" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="artex-eng-target">Escopo Inicial (Domínio / IP / CIDR opcional)</label>
+                  <input type="text" id="artex-eng-target" class="form-input" placeholder="Ex: example.com ou 10.10.10.0/24">
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <button type="submit" class="btn-primary btn-sm" id="btn-artex-create-eng">
+                    <span>➕</span> Criar Novo Engagement
+                  </button>
+                  <button type="button" class="btn-secondary btn-sm" id="btn-artex-update-eng">
+                    <span>✏️</span> Atualizar Objetivo Atual
+                  </button>
+                </div>
+              </form>
+              <div class="artex-mcp-snippet-box" id="artex-mcp-snippet-box" style="display: none;">
+                <div style="font-size: 11px; font-weight: 700; color: #38bdf8; margin-bottom: 4px;">Configuração MCP Registrada (stdio &amp; Streamable HTTP):</div>
+                <pre class="artex-mini-json" id="artex-mcp-snippet-pre" style="max-height: 130px;"></pre>
+              </div>
+            </div>
+          </div>
+
+          <!-- Antigravity Multi-Model Agent & IDE Connection Card -->
+          <div class="artex-card artex-agy-card">
+            <div class="artex-card-header">
+              <div>
+                <h3>🤖 Copiloto Multi-Modelo Antigravity + ARTEX-CC MCP</h3>
+                <p style="margin: 3px 0 0 0; font-size: 11.5px; color: #94a3b8;">
+                  Execute ações de pentest no grafo ARTEX-CC usando qualquer modelo do <strong>Antigravity</strong> (Gemini 4 Hydrogen/Neon/Argon/Carbon, Orchestrator, Flash, Claude 5.5, GPT-OSS) ou despache diretamente para uma aba do Antigravity IDE.
+                </p>
+              </div>
+              <span class="artex-status-pill online" id="artex-agy-conv-badge" style="display: none;">Sessão Ativa</span>
+            </div>
+
+            <div class="artex-agy-controls-row">
+              <div class="form-group" style="min-width: 280px; flex: 1;">
+                <label class="form-label" for="artex-agy-model-select">Modelo Antigravity</label>
+                <select id="artex-agy-model-select" class="form-select">
+                  <option value="gemini-4-hydrogen-high">Gemini 4 Hydrogen (High)</option>
+                </select>
+              </div>
+              <div class="artex-agy-quick-prompts">
+                <button type="button" class="btn-secondary btn-xs artex-agy-preset" data-prompt="Chame graph_overview do MCP artex-cc e faça um resumo completo do estado atual do engagement e próximos passos recomendados.">🧭 Orientar Grafo</button>
+                <button type="button" class="btn-secondary btn-xs artex-agy-preset" data-prompt="Analise o objetivo atual em graph_overview, planeje intents iniciais de reconhecimento e registre-as com add_intent no MCP artex-cc.">📋 Planejar Intents</button>
+                <button type="button" class="btn-secondary btn-xs artex-agy-preset" data-prompt="Consulte list_findings e get_coverage no MCP artex-cc e destaque os principais gaps de cobertura e riscos.">🛡️ Revisar Cobertura &amp; Riscos</button>
+                <button type="button" class="btn-secondary btn-xs artex-agy-preset" data-prompt="Gere o relatório consolidado do engagement atual chamando generate_report no MCP artex-cc.">📄 Gerar Relatório</button>
+              </div>
+            </div>
+
+            <div class="artex-agy-prompt-row">
+              <textarea id="artex-agy-prompt-input" class="form-textarea" rows="3" placeholder="Ex: Chame graph_overview no MCP artex-cc, defina intents de reconhecimento para o escopo atual e registre os fatos iniciais..."></textarea>
+              <div class="artex-agy-btn-col">
+                <button type="button" class="btn-primary btn-sm" id="btn-artex-agy-run">
+                  <span>⚡</span> Executar no Modelo Antigravity
+                </button>
+                <button type="button" class="btn-secondary btn-sm" id="btn-artex-agy-ide">
+                  <span>🚀</span> Abrir no Antigravity IDE
+                </button>
+                <button type="button" class="btn-secondary btn-xs" id="btn-artex-agy-reset">
+                  <span>🔄</span> Nova Sessão
+                </button>
+              </div>
+            </div>
+
+            <div class="artex-agy-output-box">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span style="font-size: 11.5px; font-weight: 700; color: #38bdf8;">Resposta do Agente Antigravity</span>
+                <span class="artex-exec-meta" id="artex-agy-meta">Pronto</span>
+              </div>
+              <pre class="artex-mini-json" id="artex-agy-output" style="max-height: 240px;">Selecione qualquer modelo Antigravity acima (Gemini 4, Orchestrator, Flash, Claude 5.5 ou GPT-OSS) e envie uma instrução conectada ao ARTEX-CC.</pre>
+            </div>
+          </div>
+
+          <!-- 69 Tools Interactive Runner -->
+          <div class="artex-runner-layout">
+            <aside class="artex-tools-sidebar">
+              <div class="artex-tools-search">
+                <input type="search" id="artex-tool-search" class="form-input" placeholder="Filtrar entre 69 tools ARTEX...">
+              </div>
+              <div class="artex-cat-pills" id="artex-cat-pills"></div>
+              <div class="artex-tools-list" id="artex-tools-list">
+                <div class="loading-placeholder">Carregando 69 ferramentas ARTEX-CC...</div>
+              </div>
+            </aside>
+
+            <div class="artex-tool-stage">
+              <div class="artex-stage-header" id="artex-stage-header">
+                <div>
+                  <span class="artex-cat-badge" id="artex-selected-cat">Exploration graph</span>
+                  <h3 id="artex-selected-name">graph_overview</h3>
+                  <p id="artex-selected-desc">Selecione uma ferramenta à esquerda para inspecionar parâmetros e executar ao vivo via MCP.</p>
+                </div>
+                <button type="button" class="btn-primary" id="btn-artex-run-tool">
+                  <span>⚡</span> Executar Tool ARTEX
+                </button>
+              </div>
+
+              <div class="artex-stage-body">
+                <div class="artex-params-col">
+                  <label class="form-label" for="artex-tool-args-json">Argumentos JSON</label>
+                  <textarea id="artex-tool-args-json" class="form-textarea artex-json-input" rows="8">{}</textarea>
+                  <div class="artex-schema-hint" id="artex-schema-hint"></div>
+                </div>
+                <div class="artex-output-col">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <label class="form-label" style="margin: 0;">Resposta MCP ARTEX-CC</label>
+                    <span class="artex-exec-meta" id="artex-exec-meta">Pronto</span>
+                  </div>
+                  <pre class="code-block-viewer artex-output-pre" id="artex-tool-output">// A saída da ferramenta ARTEX-CC aparecerá aqui</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- Modal: Adicionar Anotação / Finding na Memória -->
@@ -321,6 +784,7 @@
             <div class="form-group">
               <label for="finding-skill" class="form-label">Habilidade Relacionada</label>
               <select id="finding-skill" class="form-select">
+                <option value="stress_test">Stress Test & Carga Checkout (k6)</option>
                 <option value="osint_recon">OSINT Recon (Maigret)</option>
                 <option value="threat_intel">Threat Intelligence</option>
                 <option value="security_audit">Security Audit & SAST</option>
@@ -443,10 +907,124 @@
       </div>
     </div>
 
+    <!-- Rotating Proxies Pool Modal Dialog -->
+    <div class="modal-backdrop" id="proxy-pool-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="proxy-pool-modal-title">
+      <div class="modal-dialog modal-proxy-pool">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <span class="modal-title-icon" style="color: #38bdf8;">🔄</span>
+            <div>
+              <h2 class="modal-title" id="proxy-pool-modal-title">Pool de Proxies Rotativos (Rotating Proxies)</h2>
+              <span class="modal-subtitle">Evita HTTP 429 no Kong Gateway (1.000 req/min/IP) distribuindo clientes em múltiplos IPs</span>
+            </div>
+          </div>
+          <button type="button" class="modal-close-btn" id="btn-close-proxy-modal" aria-label="Fechar Modal">&times;</button>
+        </div>
+        <div class="modal-body">
+          <!-- Status Banner -->
+          <div class="proxy-status-card" id="proxy-status-card">
+            <div class="proxy-status-header">
+              <div class="proxy-status-main">
+                <span class="proxy-pulse-indicator status-off" id="proxy-indicator-dot"></span>
+                <div>
+                  <div class="proxy-state-title" id="proxy-card-title">Pool de Proxies DESLIGADO</div>
+                  <div class="proxy-state-desc" id="proxy-card-desc">Requisições saem pelo IP único da máquina atual (sujeito ao rate limit de 1.000 req/min do Kong).</div>
+                </div>
+              </div>
+              <button type="button" class="btn-action-sm btn-test-proxies" id="btn-test-proxies">
+                <span class="btn-icon">⚡</span> Testar Conexão
+              </button>
+            </div>
+            <!-- Exit IP / Diagnostic Info -->
+            <div class="proxy-diagnostic-info hidden" id="proxy-diagnostic-banner">
+              <div class="proxy-diag-row">
+                <span class="diag-label">IPs de Saída Detectados:</span>
+                <span class="diag-value" id="proxy-detected-ips-list">Nenhum</span>
+              </div>
+              <div class="proxy-diag-row">
+                <span class="diag-label">Diagnóstico de Saúde:</span>
+                <span class="diag-value" id="proxy-test-summary">Aguardando teste...</span>
+              </div>
+              <!-- Detailed list per proxy tested -->
+              <div id="proxy-test-results-list" class="proxy-results-list"></div>
+            </div>
+          </div>
+
+          <!-- Configuration Form -->
+          <form id="proxy-config-form" class="modal-form">
+            <!-- Main Toggle Switch -->
+            <div class="form-group-toggle" style="background: rgba(56, 189, 248, 0.07); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 12px 14px;">
+              <label class="toggle-container" for="proxy-pool-toggle-input">
+                <input type="checkbox" id="proxy-pool-toggle-input" class="toggle-checkbox">
+                <span class="toggle-slider"></span>
+                <span class="toggle-label-text">
+                  <strong style="color: #38bdf8; font-size: 14px;">Ligar Pool de Proxies Rotativos</strong>
+                  <small style="color: var(--text-secondary);">Quando ATIVO, cada iteração do teste de carga utiliza um IP de saída rotativo, simulando clientes reais distribuídos e contornando bloqueios do Kong.</small>
+                </span>
+              </label>
+            </div>
+
+            <!-- Rotation Mode -->
+            <div class="form-group" style="margin-top: 14px;">
+              <label for="proxy-rotation-mode" class="form-label">
+                Estratégia / Modo de Rotação
+              </label>
+              <select id="proxy-rotation-mode" class="form-select">
+                <option value="round_robin">🔄 Lista de Proxies (Round-Robin / Alternância por Sessão)</option>
+                <option value="rotating_gateway">🌐 Gateway Único Rotativo (BrightData, Oxylabs, Webshare, Smartproxy)</option>
+                <option value="tor_socks5">🧅 Circuito Tor SOCKS5 Local (127.0.0.1:9050 / 9150)</option>
+              </select>
+            </div>
+
+            <!-- Gateway URL Field (shown if rotating_gateway) -->
+            <div class="form-group" id="group-proxy-gateway" style="display: none;">
+              <label for="proxy-gateway-url" class="form-label">
+                URL do Gateway Rotativo
+                <span class="label-hint">(ex: http://user:pass@p.webshare.io:80 - cada requisição sai por um IP residencial/datacenter novo)</span>
+              </label>
+              <input type="text" id="proxy-gateway-url" class="form-input" placeholder="http://usuario:senha@rotating-gateway.proxyservice.com:8000">
+            </div>
+
+            <!-- Proxy List Textarea (shown if round_robin) -->
+            <div class="form-group" id="group-proxy-list">
+              <div class="form-label-row">
+                <label for="proxy-list-textarea" class="form-label">
+                  Lista de Nós Proxies Reais (um por linha ou separados por vírgula)
+                </label>
+                <span class="param-type-badge" id="proxy-list-count" style="color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">0 proxies</span>
+              </div>
+              <textarea id="proxy-list-textarea" class="form-textarea" rows="5" placeholder="Insira seus proxies reais (um por linha):&#10;http://usuario:senha@node1.meuproxy.com:8080&#10;http://usuario:senha@node2.meuproxy.com:8080&#10;socks5://node3.meuproxy.com:1080"></textarea>
+            </div>
+
+            <!-- Quick Presets -->
+            <div class="stealth-quick-presets">
+              <span class="preset-label">Predefinições Rápidas:</span>
+              <button type="button" class="btn-preset" data-proxy-preset="tor_daemon">Tor Daemon (9050)</button>
+              <button type="button" class="btn-preset" data-proxy-preset="tor_browser">Tor Browser (9150)</button>
+              <button type="button" class="btn-preset" data-proxy-preset="webshare_sample">Modelo Gateway (Webshare)</button>
+              <button type="button" class="btn-preset" data-proxy-preset="clear_pool">Limpar Lista</button>
+            </div>
+
+            <div class="modal-tips-box" style="margin-top: 14px; background: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.15); border-radius: 6px; padding: 10px 12px; display: flex; gap: 10px; font-size: 11.5px; color: var(--text-secondary);">
+              <span style="font-size: 16px;">💡</span>
+              <div>
+                <strong>Como funciona o bypass:</strong> O Kong Gateway limita o tráfego a <strong>1.000 req/min por IP</strong>. Com o pool ligado, cada iteração sai por um IP de saída diferente, permitindo alcançar de 10.000 a 100.000 requisições/min sem receber <code>HTTP 429 Too Many Requests</code>.
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <button type="button" class="btn-ghost" id="btn-cancel-proxy">Fechar</button>
+              <button type="submit" class="btn-primary" id="btn-save-proxy" style="background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: #38bdf8;">Salvar e Aplicar</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <!-- Notification Toast Container -->
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
   </div>
 
-  <script src="/static/app.js?v=4.2"></script>
+  <script src="/static/app.js?v=6.5"></script></script>
 </body>
 </html>

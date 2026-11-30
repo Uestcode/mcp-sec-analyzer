@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
+import os
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -17,6 +20,22 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from ..core.memory import unified_memory
+from ..core.artex_manager import (
+    ARTEX_DATA,
+    call_artex_mcp_tool as _call_artex_mcp_tool,
+    ensure_artex_web as _ensure_artex_web,
+    get_artex_status as _get_artex_status,
+    get_artex_tools as _get_artex_tools,
+    run_antigravity_pentest_prompt as _run_antigravity_pentest_prompt,
+    stop_artex_web as _stop_artex_web,
+)
+from ..core.artex_antigravity_proxy import get_antigravity_models as _get_antigravity_models
+from ..core.proxy_pool import (
+    configure_proxy_pool as _configure_proxy_pool,
+    is_proxy_pool_enabled as _is_proxy_pool_enabled,
+    load_proxy_pool_config as _load_proxy_pool_config,
+    test_proxy_pool as _test_proxy_pool,
+)
 from ..core.stealth import (
     configure_stealth_mode as _configure_stealth_mode,
     is_stealth_active,
@@ -31,10 +50,31 @@ from ..skills.memory_skill import (
     recall as _recall,
     remember as _remember,
 )
+from ..skills.rea.apk_analyzer import analyze_apk_archive as _analyze_apk_archive
+from ..skills.rea.framework_detector import detect_framework as _detect_framework
+from ..skills.rea.gemini_bridge import (
+    dispatch_to_gemini_session as _dispatch_to_gemini_session,
+    find_active_gemini_conversation as _find_active_gemini_conversation,
+    format_rea_gemini_prompt as _format_rea_gemini_prompt,
+)
+from ..skills.rea.pipeline import execute_rea_conveyor_pipeline as _execute_rea_conveyor_pipeline
+from ..skills.rea.triage import triage_file as _triage_file
+from ..skills.rea.workspace_exporter import export_reconstructed_workspace as _export_reconstructed_workspace
+from ..skills.stress_test.checkout_load import abort_active_stress_test, get_active_stress_status, get_last_stress_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+UPLOAD_DIR = Path("/home/ruan-oliveira/Documentos/Segurança/MCP/mcp-sec-analyzer/.mcp_memory/uploads")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 SKILL_CATALOG = {
+    "stress_test": {
+        "id": "stress_test",
+        "name": "Stress Test & Carga Checkout (k6)",
+        "icon": "🔥",
+        "badge": "k6 / PicPay-Style",
+        "description": "Kit k6 de teste de carga servidor a servidor (get_sku, create_order, get_order, get_vouchers_info) na API de parceiros (core/EasyLive, moeda teste_api).",
+        "color": "#f97316",
+    },
     "memory": {
         "id": "memory",
         "name": "Memória & Contexto Universal",
@@ -99,6 +139,14 @@ SKILL_CATALOG = {
         "description": "Triagem rápida P1-P4 (NIST SP 800-61r2), playbooks de contenção e comunicados formais por audiência.",
         "color": "#ef4444",
     },
+    "artex_cc": {
+        "id": "artex_cc",
+        "name": "ARTEX-CC Pentest & Proxy",
+        "icon": "🎯",
+        "badge": "69 MCP Tools",
+        "description": "Plataforma ARTEX-CC com grafo de exploração em PostgreSQL, gestão de descobertas, proxy gravador MITM e 69 ferramentas MCP.",
+        "color": "#38bdf8",
+    },
     "general": {
         "id": "general",
         "name": "Serviços do Sistema",
@@ -110,6 +158,10 @@ SKILL_CATALOG = {
 }
 
 TOOL_SKILL_MAP = {
+    # stress_test
+    "run_checkout_stress_test": "stress_test",
+    "generate_k6_checkout_kit": "stress_test",
+    "preflight_checkout_readiness": "stress_test",
     # memory
     "remember": "memory",
     "recall": "memory",
@@ -117,6 +169,8 @@ TOOL_SKILL_MAP = {
     "export_investigation_report": "memory",
     "clear_memory": "memory",
     # rea
+    "run_rea_pipeline": "rea",
+    "export_reconstructed_binary_copy": "rea",
     "open_binary": "rea",
     "binary_overview": "rea",
     "search_strings": "rea",
@@ -128,6 +182,8 @@ TOOL_SKILL_MAP = {
     "detect_framework": "rea",
     "inspect_electron_asar": "rea",
     "inspect_dotnet": "rea",
+    "inspect_apk_xapk": "rea",
+    "dispatch_rea_to_gemini": "rea",
     "rea_doctor": "rea",
     # security_audit
     "scan_secrets": "security_audit",
@@ -155,12 +211,58 @@ TOOL_SKILL_MAP = {
     # incident_response
     "triage_security_incident": "incident_response",
     "generate_incident_comms": "incident_response",
+    # artex_cc
+    "artex_status": "artex_cc",
+    "artex_control": "artex_cc",
+    "artex_call_tool": "artex_cc",
     # general
     "list_skills": "general",
 }
 
 # Example payloads for 1-click test fill
 TOOL_EXAMPLES = {
+    "run_checkout_stress_test": {
+        "base_url": "https://stg.easylive.com.br",
+        "currency_prefix": "teste_api",
+        "sku_ids": "47602,47728,47738",
+        "api_login": "",
+        "api_password": "",
+        "profile": "smoke",
+        "scenario_mode": "black_friday_funnel",
+        "conversion_rate_pct": 10.0,
+        "hotspot_sku_id": "47602",
+        "checkouts_count": 15,
+        "sku_qty": 1,
+        "email_domain": "loadtest.easylive.com.br",
+        "email_pool_size": 0,
+        "order_id_prefix": "77",
+        "request_timeout": "15s",
+        "allow_picpay_prefix": False,
+        "execution_mode": "live_execute",
+    },
+    "generate_k6_checkout_kit": {
+        "output_dir": "",
+        "default_profile": "smoke",
+        "default_base_url": "https://stg.easylive.com.br",
+        "default_currency_prefix": "teste_api",
+        "hold_seconds": 1800,
+    },
+    "preflight_checkout_readiness": {
+        "environment": "prd",
+        "profile": "full",
+        "currency_prefix": "teste_api",
+        "stock_control_type": "not_controlled",
+        "available_stock": 9999,
+        "sku_qty": 1,
+        "has_other_partner_prices": False,
+        "email_domain_discard_configured": True,
+        "webhook_disabled_on_currency": True,
+        "ip_whitelisted_on_currency": True,
+        "kong_rate_limit_exception_applied": True,
+        "cloudflare_and_wazuh_allowlisted": True,
+        "mysql_maintenance_and_backup_clear": True,
+        "cleanup_script_ready": True,
+    },
     "configure_stealth_mode": {
         "enabled": True,
         "proxy_url": "socks5://127.0.0.1:9050",
@@ -261,11 +363,197 @@ TOOL_EXAMPLES = {
         "limit": 25,
     },
     "export_investigation_report": {},
+    "run_rea_pipeline": {
+        "file_path": "sample.apk",
+        "extract_strings": True,
+        "disassemble_entry": True,
+        "dispatch_to_gemini": True,
+    },
+    "inspect_apk_xapk": {
+        "file_path": "sample.apk",
+    },
+    "dispatch_rea_to_gemini": {
+        "file_path": "sample.apk",
+        "title": "Amostra REA",
+    },
     "rea_doctor": {},
     "detect_framework": {
         "target_file_or_dir": "src",
     },
+    "artex_status": {},
+    "artex_control": {
+        "action": "start",
+    },
+    "artex_call_tool": {
+        "tool_name": "graph_overview",
+        "arguments": {},
+    },
     "list_skills": {},
+}
+
+
+# Pre-configured scenario presets for complex testing tools
+TOOL_SCENARIO_PRESETS = {
+    "run_checkout_stress_test": [
+        {
+            "id": "production_read_only",
+            "badge": "Produção Segura",
+            "label": "🛡️ Produção Segura: Catálogo + Consulta de Pedidos (0 Criação de Pedidos)",
+            "short_label": "🛡️ Produção (Catálogo + Pedidos)",
+            "description": "MODO PRODUÇÃO SEGURA COM CONSULTA: Executa requisições GET /{currency}/products/sku/:id (2..4 SKUs) e consultas de pedidos GET /{currency}/orders/:id + vouchers_info. ESTRITAMENTE 0 chamadas POST /orders, 0 reservas de estoque, 0 vouchers reais e 0 locks no MySQL. 100% seguro para medir latência e throughput de leitura em produção.",
+            "payload": {
+                "base_url": "https://catalogo.easylive.com.br",
+                "currency_prefix": "teste_api",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "",
+                "api_password": "",
+                "profile": "smoke",
+                "scenario_mode": "production_read_only",
+                "conversion_rate_pct": 0.0,
+                "hotspot_sku_id": "",
+                "checkouts_count": 20,
+                "duration_minutes": 0,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+        {
+            "id": "catalog_browsing_only",
+            "badge": "Produção Segura",
+            "label": "🛡️ Navegação de Catálogo em Produção (100% Browse / 0 Pedidos Criados)",
+            "short_label": "🛡️ Produção (100% Browse)",
+            "description": "MODO PRODUÇÃO SEGURA: Executa exclusivamente consultas de catálogo GET /{currency}/products/sku/:id com rotação entre os SKUs. 0 chamadas POST /orders, 0 reservas de estoque, 0 vouchers reais e 0 locks de escrita no banco de dados. O único cenário permitido contra hosts de produção.",
+            "payload": {
+                "base_url": "https://catalogo.easylive.com.br",
+                "currency_prefix": "teste_api",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "",
+                "api_password": "",
+                "profile": "smoke",
+                "scenario_mode": "catalog_browsing_only",
+                "conversion_rate_pct": 0.0,
+                "hotspot_sku_id": "",
+                "checkouts_count": 20,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+        {
+            "id": "black_friday_funnel",
+            "badge": "Principal",
+            "label": "🛍️ Funil Black Friday (90% Browse / 10% Buy / Pico 600 req/min)",
+            "short_label": "🛍️ Black Friday (Funil)",
+            "description": "Simula tráfego massivo de Black Friday com 90% dos usuários navegando no catálogo e 10% fechando checkout, sob o perfil black_friday (pico de 600 checkouts/min [~3.300 req/min]).",
+            "payload": {
+                "base_url": "https://stg.easylive.com.br",
+                "currency_prefix": "teste_api",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "",
+                "api_password": "",
+                "profile": "black_friday",
+                "scenario_mode": "black_friday_funnel",
+                "conversion_rate_pct": 10.0,
+                "hotspot_sku_id": "47602",
+                "checkouts_count": 300,
+                "duration_minutes": 0,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+        {
+            "id": "flash_sale_hotspot",
+            "badge": "Contenção",
+            "label": "⚡ Venda Relâmpago / Contenção (100% VUs no SKU 47602)",
+            "short_label": "⚡ Venda Relâmpago",
+            "description": "100% dos usuários concorrentes tentam comprar o mesmo SKU simultaneamente (hotspot 47602) para medir row locks no MySQL e validação de 422 out_of_stock sem overselling.",
+            "payload": {
+                "base_url": "https://stg.easylive.com.br",
+                "currency_prefix": "teste_api",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "",
+                "api_password": "",
+                "profile": "smoke",
+                "scenario_mode": "flash_sale_hotspot",
+                "conversion_rate_pct": 100.0,
+                "hotspot_sku_id": "47602",
+                "checkouts_count": 20,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+        {
+            "id": "multi_currency",
+            "badge": "Multi-Moedas",
+            "label": "🌐 Multi-Parceiros Simultâneos (teste_api, santander, itau, livelo)",
+            "short_label": "🌐 Multi-Parceiros",
+            "description": "Distribui carga concorrente entre múltiplos parceiros simultâneos (teste_api, santander_esfera, itau_shop, shopping_livelo) batendo no monolito core/EasyLive e no cluster MySQL. Suporta credenciais distintas por parceiro (formato 'parceiro:login' ou lista separada por vírgula).",
+            "payload": {
+                "base_url": "https://stg.easylive.com.br",
+                "currency_prefix": "teste_api, santander_esfera, itau_shop, shopping_livelo",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "teste_api:login_teste, santander_esfera:login_santander, itau_shop:login_itau, shopping_livelo:login_livelo",
+                "api_password": "teste_api:pass_teste, santander_esfera:pass_santander, itau_shop:pass_itau, shopping_livelo:pass_livelo",
+                "profile": "pilot",
+                "scenario_mode": "multi_currency",
+                "conversion_rate_pct": 50.0,
+                "hotspot_sku_id": "",
+                "checkouts_count": 24,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+        {
+            "id": "standard_checkout",
+            "badge": "Padrão",
+            "label": "🛒 Padrão Smoke (15 pedidos / 100% compram)",
+            "short_label": "🛒 Padrão Smoke",
+            "description": "Fluxo padrão de checkout completo com 15 pedidos no perfil smoke.",
+            "payload": {
+                "base_url": "https://stg.easylive.com.br",
+                "currency_prefix": "teste_api",
+                "sku_ids": "47602,47728,47738",
+                "api_login": "",
+                "api_password": "",
+                "profile": "smoke",
+                "scenario_mode": "standard_checkout",
+                "conversion_rate_pct": 100.0,
+                "hotspot_sku_id": "",
+                "checkouts_count": 15,
+                "sku_qty": 1,
+                "email_domain": "loadtest.easylive.com.br",
+                "email_pool_size": 0,
+                "order_id_prefix": "77",
+                "request_timeout": "15s",
+                "allow_picpay_prefix": False,
+                "execution_mode": "live_execute",
+            },
+        },
+    ]
 }
 
 
@@ -479,6 +767,31 @@ TOOL_DESCRIPTIONS_PT = {
             "skill": "Habilidade específica cujos dados devem ser apagados (opcional).",
         },
     },
+    "run_rea_pipeline": {
+        "short": "Esteira unificada de engenharia reversa completa passo a passo (8 etapas).",
+        "full": "Executa a esteira sequencial completa de engenharia reversa em 8 etapas: Integridade/Packers, Formato/CPU, Stack/Runtime, Mitigações/Permissões, APIs Críticas, Strings/IOCs, Desmonte Assembly e Handover ao Gemini.",
+        "params": {
+            "file_path": "Caminho completo para o arquivo binário ou pacote alvo (.apk, .xapk, .exe, .dll, .elf, .so, .asar).",
+            "extract_strings": "Extrair e categorizar strings legíveis e IOCs (padrão: True).",
+            "disassemble_entry": "Desmontar instruções no ponto de entrada (padrão: True).",
+            "dispatch_to_gemini": "Despachar automaticamente o prompt para o VS Code Gemini (padrão: True).",
+        },
+    },
+    "inspect_apk_xapk": {
+        "short": "Inspeciona pacote Android APK ou XAPK (permissões, DEX, frameworks).",
+        "full": "Analisa arquivos AndroidManifest.xml (permissões perigosas, flags de segurança como debuggable/cleartext), contagem de classes DEX e bibliotecas nativas .so.",
+        "params": {
+            "file_path": "Caminho completo para o arquivo .apk ou .xapk.",
+        },
+    },
+    "dispatch_rea_to_gemini": {
+        "short": "Gera e despacha prompt de engenharia reversa para a sessão ativa do VS Code Gemini.",
+        "full": "Monta um dossiê técnico formatado e o envia diretamente para a fila de mensagens do Antigravity/Gemini.",
+        "params": {
+            "file_path": "Caminho do arquivo binário analisado.",
+            "title": "Título opcional da notificação da amostra.",
+        },
+    },
     "open_binary": {
         "short": "Carrega e inicializa um executável binário (PE/ELF) para engenharia reversa.",
         "full": "Abre e prepara um arquivo executável para análise estática e triage com o toolkit REA, detectando arquitetura, formato e seções.",
@@ -572,10 +885,89 @@ TOOL_DESCRIPTIONS_PT = {
         "full": "Executa diagnóstico do ecossistema de engenharia reversa local: testa disponibilidade do Capstone, pefile, pyelftools, Ghidra bridge e dependências de sistema.",
         "params": {},
     },
+    "run_checkout_stress_test": {
+        "short": "Executa automaticamente o Teste de Carga do Checkout (get_sku -> create_order -> get_order -> get_vouchers_info).",
+        "full": "Executa automaticamente o fluxo completo de checkout servidor a servidor na API de parceiros (core/EasyLive): 1) GET /<currency_prefix>/products/sku/:id (2 ou 3 vezes; a última define o SKU comprado) -> 2) POST /<currency_prefix>/orders (com partner_order_id numérico único de 18 dígitos) -> 3) GET /<currency_prefix>/orders/:id -> 4) GET /<currency_prefix>/orders/:id/vouchers_info. Suporta cenários avançados de Black Friday (Funil Navegação vs Compra, Venda Relâmpago Hotspot em 1 SKU e Concorrência Multi-Moedas simultâneas). Dispara os pedidos concorrentemente (VUs calculados pela Lei de Little), coleta latências reais (p95/p99), classifica respostas (2xx, 422 por motivo, rejeitados, 429, 5xx, status 0) e exibe o log detalhado de cada pedido criado.",
+        "params": {
+            "base_url": "Host alvo sem o prefixo da moeda (ex: 'https://stg.easylive.com.br').",
+            "currency_prefix": "Prefixo aberto da moeda ou lista separada por vírgula (ex: 'teste_api, santander_esfera, itau_shop').",
+            "sku_ids": "IDs de ticket separados por vírgula (ex: '47602,47728,47738').",
+            "api_login": "Login Basic Auth da moeda na API de parceiros. No modo multi-parceiros, aceita lista separada por vírgula ('login1, login2') ou mapeamento ('moeda1:login1, moeda2:login2') ou lido de <MOEDA>_API_LOGIN no ambiente.",
+            "api_password": "Senha Basic Auth da moeda na API de parceiros. No modo multi-parceiros, aceita lista separada por vírgula ('pass1, pass2') ou mapeamento ('moeda1:pass1, moeda2:pass2') ou lida de <MOEDA>_API_PASSWORD no ambiente.",
+            "profile": "Perfil de carga: 'smoke' (3m, 5/min), 'pilot' (37m, até 80/min), 'full' (1h57m, pico 400/min) ou 'black_friday' (40m, pico 600/min [~3.300 req/min]).",
+            "scenario_mode": "Cenário de teste: 'production_read_only' (PRODUÇÃO SEGURA: produtos + consulta de pedidos, 0 criações), 'catalog_browsing_only' (PRODUÇÃO SEGURA: 100% navegação de catálogo, 0 criações), 'standard_checkout' (100% compram), 'black_friday_funnel' (navegação vs compra), 'flash_sale_hotspot' (venda relâmpago no mesmo SKU) ou 'multi_currency' (multi-parceiros simultâneos).",
+            "conversion_rate_pct": "Taxa de conversão de compras no funil (padrão: 10.0%).",
+            "hotspot_sku_id": "SKU específico para disputa de estoque e contenção de locks na Venda Relâmpago (vazio usa o 1º SKU).",
+            "checkouts_count": "Taxa de sessões/checkouts por minuto (ex: 300 sessões/min). O teste roda continuamente de forma persistente distribuindo essa taxa a cada minuto durante o tempo do cenário selecionado.",
+            "duration_minutes": "Duração do teste em minutos (0 = padrão nominal do perfil: black_friday=40m, pilot=37m, smoke=3m, full=117m). O teste roda continuamente até atingir este tempo ou ser interrompido pelo botão STOP.",
+            "sku_qty": "Quantidade de itens por pedido (padrão: 1).",
+            "email_domain": "Domínio dos e-mails de teste (nunca use domínio inexistente para evitar hard bounces na SendGrid).",
+            "email_pool_size": "0 cria um e-mail/usuário novo por pedido; N reaproveita N endereços.",
+            "cpf_pool": "CPFs separados por vírgula (vazio usa gerador com dígitos verificadores válidos).",
+            "order_id_prefix": "1 a 4 dígitos numéricos à frente do RUN_ID (padrão: '77').",
+            "run_id": "Identificador da rodada no formato UTC yymmddHHMM (gerado automaticamente se vazio).",
+            "request_timeout": "Timeout por requisição HTTP (padrão: '15s').",
+            "pre_vus": "Sobrescreve VUs concorrentes calculados pela Lei de Little (0 = calculado).",
+            "max_vus": "Sobrescreve maxVUs calculado pela Lei de Little (0 = calculado).",
+            "allow_picpay_prefix": "Trava contra pedidos e estornos reais na picpay (padrão: False).",
+            "execution_mode": "'live_execute' (padrão: executa automaticamente todos os pedidos via HTTP) ou 'simulate_only' (apenas simulação teórica).",
+        },
+    },
+    "generate_k6_checkout_kit": {
+        "short": "Gera os artefatos completos do kit k6: checkout.js, k8s/job.yaml e kustomization.yaml.",
+        "full": "Gera o código-fonte completo do kit k6 v2.3.0 (checkout.js com ramping-arrival-rate, setup preflight e classificação de 422 reasons), o manifesto k8s/job.yaml (ExternalSecret placeholder e Job imutável com HOLD_SECONDS sem ttlSecondsAfterFinished nem Replace=true) e o kustomization.yaml para o fluxo GitOps no ArgoCD.",
+        "params": {
+            "output_dir": "Diretório opcional para gravar os arquivos em disco (vazio apenas exibe no console).",
+            "default_profile": "Perfil padrão no manifesto Job ('smoke', 'pilot' ou 'full').",
+            "default_base_url": "Host padrão no manifesto ('https://stg.easylive.com.br').",
+            "default_currency_prefix": "Prefixo aberto da moeda padrão no manifesto (ex: 'teste_api', 'itau_shop', etc.).",
+            "hold_seconds": "Segundos de espera do pod após o fim do teste para copiar /results (padrão: 1800).",
+        },
+    },
+    "preflight_checkout_readiness": {
+        "short": "Audita o checklist de pré-requisitos bloqueantes (Ticket, SendGrid, Kong, Cloudflare, MySQL e Limpeza).",
+        "full": "Verifica todos os itens bloqueantes antes da largada em stg ou prd: estoque do ticket (not_controlled vs quantity 1,2x), ausência de preço em itau_shop/shopping_livelo, proteção contra hard bounces SendGrid, webhook desligado, allowlist de IP da moeda, exceção no rate-limit de 1000 req/min/IP do Kong, allowlist Cloudflare/Wazuh, janela de manutenção/backup do MySQL sem HA (SAT 05:00 UTC) e script de limpeza.",
+        "params": {
+            "environment": "Ambiente da rodada ('stg' ou 'prd').",
+            "profile": "Perfil de carga ('smoke', 'pilot' ou 'full').",
+            "currency_prefix": "Prefixo aberto da moeda (ex: 'teste_api', 'itau_shop', 'shopping_livelo', etc.).",
+            "stock_control_type": "Controle de estoque do ticket ('not_controlled' ou 'quantity').",
+            "available_stock": "Estoque disponível no catálogo (padrão: 9999).",
+            "sku_qty": "Quantidade por pedido (padrão: 1).",
+            "has_other_partner_prices": "Marque se o ticket tiver preço ativo na itau_shop ou shopping_livelo.",
+            "email_domain_discard_configured": "Marque se o bypass de e-mail ou domínio MX de descarte estiver configurado.",
+            "webhook_disabled_on_currency": "Marque se o webhook order.status estiver desligado na teste_api.",
+            "ip_whitelisted_on_currency": "Marque se o IP de saída estiver na allowlist da moeda (ip_whitelisting_for_api).",
+            "kong_rate_limit_exception_applied": "Marque se houver exceção no rate-limit de 1000 req/min/IP do Kong (obrigatório para 5x/spike).",
+            "cloudflare_and_wazuh_allowlisted": "Marque se o IP estiver em allowlist na Cloudflare (managed/BIC) e Wazuh-Block-IP.",
+            "mysql_maintenance_and_backup_clear": "Marque se fora da janela SAT 05:00 UTC (02:00 BRT) e após backup das 04:00 UTC.",
+            "cleanup_script_ready": "Marque se o script de limpeza revisado pelo time de app/DBA estiver pronto.",
+        },
+    },
     "list_skills": {
         "short": "Lista o catálogo completo de habilidades ativas e ferramentas do servidor MCP.",
-        "full": "Exibe o catálogo completo das 8 habilidades ativas de cibersegurança e suas respectivas ferramentas integradas neste servidor MCP.",
+        "full": "Exibe o catálogo completo das habilidades ativas de cibersegurança e suas respectivas ferramentas integradas neste servidor MCP.",
         "params": {},
+    },
+    "artex_status": {
+        "short": "Status ao vivo do ARTEX-CC (PostgreSQL 16, Web UI :9400, Proxy :8788 e grafo).",
+        "full": "Consulta o estado completo da instalação local do ARTEX-CC, incluindo PostgreSQL portátil, servidor Web UI, Proxy MITM gravador, certificado CA e resumo do grafo de exploração.",
+        "params": {},
+    },
+    "artex_control": {
+        "short": "Inicia ou interrompe o serviço ARTEX-CC + Proxy gravador + PostgreSQL.",
+        "full": "Controla o daemon local do ARTEX-CC (PostgreSQL 16.16 em 127.0.0.1:5433, Web UI/MCP em 127.0.0.1:9400 e Proxy MITM em 127.0.0.1:8788).",
+        "params": {
+            "action": "'start' para iniciar os serviços ou 'stop' para parar o servidor Web/Proxy.",
+        },
+    },
+    "artex_call_tool": {
+        "short": "Executa qualquer uma das 69 ferramentas MCP do ARTEX-CC diretamente.",
+        "full": "Ponte direta para chamar qualquer ferramenta nativa do servidor MCP ARTEX-CC (graph_overview, insert_assets, report_finding, traffic_search, generate_report, etc.).",
+        "params": {
+            "tool_name": "Nome exato da ferramenta ARTEX-CC.",
+            "arguments": "Objeto JSON com os parâmetros da ferramenta.",
+        },
     },
 }
 
@@ -595,7 +987,7 @@ async def info_endpoint(request: Request):
     stealth_cfg = load_stealth_config()
     return JSONResponse({
         "platform": "Unified Cybersecurity MCP Hub",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "status": "online",
         "total_tools": len(tools),
         "total_skills": len(SKILL_CATALOG) - 1,  # minus general
@@ -654,15 +1046,11 @@ async def tools_endpoint(request: Request):
             "skill_icon": skill_info["icon"],
             "skill_color": skill_info["color"],
             "example_payload": TOOL_EXAMPLES.get(t.name, {}),
+            "scenario_presets": TOOL_SCENARIO_PRESETS.get(t.name, []),
         })
 
-    # Sort tools: OSINT and Memory first, then alphabetical by skill
-    tool_list.sort(key=lambda x: (x["skill"], x["name"]))
-
-    return JSONResponse({
-        "total": len(tool_list),
-        "tools": tool_list,
-    })
+    # Sort tools: stress_test first, then alphabetical by skill
+    tool_list.sort(key=lambda x: (0 if x["skill"] == "stress_test" else 1, x["skill"], x["name"]))
 
     return JSONResponse({
         "total": len(tool_list),
@@ -711,6 +1099,8 @@ async def execute_tool_endpoint(request: Request):
             "raw_text": raw_text,
         })
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
         return JSONResponse({
             "tool": tool_name,
@@ -810,20 +1200,457 @@ async def stealth_test_endpoint(request: Request):
     return JSONResponse(res)
 
 
+async def proxy_pool_status_endpoint(request: Request):
+    """Return current rotating proxy pool configuration, status and detected exit IPs."""
+    cfg = _load_proxy_pool_config()
+    return JSONResponse(cfg)
+
+
+async def proxy_pool_configure_endpoint(request: Request):
+    """Configure and toggle the rotating proxy pool."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    enabled = body.get("enabled", False)
+    proxies = body.get("proxies", [])
+    rotation_mode = body.get("rotation_mode", "round_robin")
+    gateway_url = body.get("gateway_url", "")
+    res = _configure_proxy_pool(
+        enabled=enabled,
+        proxies=proxies,
+        rotation_mode=rotation_mode,
+        gateway_url=gateway_url,
+    )
+    return JSONResponse(res)
+
+
+async def proxy_pool_test_endpoint(request: Request):
+    """Test connectivity of proxies in the pool and discover their public exit IPs."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    proxy_list = body.get("proxies")
+    rotation_mode = body.get("rotation_mode", "")
+    gateway_url = body.get("gateway_url", "")
+    timeout = float(body.get("timeout", 5.0))
+    loop = asyncio.get_event_loop()
+    res = await loop.run_in_executor(
+        None,
+        lambda: _test_proxy_pool(
+            proxy_list=proxy_list,
+            rotation_mode=rotation_mode,
+            gateway_url=gateway_url,
+            timeout=timeout,
+        ),
+    )
+    return JSONResponse(res)
+
+
+async def abort_tool_endpoint(request: Request):
+    """Emergency abort endpoint to immediately halt running load tests."""
+    res = abort_active_stress_test()
+    return JSONResponse(res)
+
+
+async def stress_status_endpoint(request: Request):
+    """Retrieve live status, real-time execution telemetry and progress of running stress test."""
+    return JSONResponse(get_active_stress_status())
+
+
+async def stress_report_endpoint(request: Request):
+    """Retrieve the consolidated report of the last completed or stopped stress test."""
+    rep = get_last_stress_report()
+    return JSONResponse(rep)
+
+
+async def stress_append_docx_endpoint(request: Request):
+    """Append the last completed stress test as a new battery in the DOCX report."""
+    rep = get_last_stress_report()
+    if not rep or not rep.get("summary"):
+        return JSONResponse({"success": False, "error": "Nenhum teste recente encontrado na memória para anexar."})
+
+    from mcp_sec_analyzer.skills.stress_test.report_docx import append_battery_to_report
+    report_path = os.path.abspath("reports/Relatorio_Teste_Carga_Black_Friday_EasyLive.docx")
+
+    lsum = rep.get("summary", {})
+    target = rep.get("target", {})
+    battery_data = {
+        "run_id": rep.get("run_id", "Manual"),
+        "profile": rep.get("profile", "black_friday"),
+        "scenario_mode": rep.get("scenario_mode", target.get("scenario_mode", "standard")),
+        "sessions_completed": lsum.get("checkouts_executed", 0),
+        "orders_created": lsum.get("orders_created_2xx", 0),
+        "get_sku_success": lsum.get("get_sku_200", 0),
+        "get_sku_total": lsum.get("get_sku_total", 0),
+        "latest_sku_latency_ms": rep.get("step_metrics", {}).get("get_sku", {}).get("p95_ms", 0.0),
+        "latest_order_latency_ms": rep.get("step_metrics", {}).get("create_order", {}).get("p95_ms", 0.0) or rep.get("step_metrics", {}).get("get_order", {}).get("p95_ms", 0.0),
+        "errors_5xx": lsum.get("http_5xx_errors", 0),
+        "errors_422": lsum.get("business_failed_422", 0),
+        "errors_429": lsum.get("http_429_rate_limited", 0),
+        "target_url": target.get("base_url", ""),
+        "currency": target.get("currency_prefix", ""),
+    }
+
+    out_file = append_battery_to_report(report_path, battery_num=2, battery_data=battery_data)
+    return JSONResponse({
+        "success": True,
+        "message": f"Bateria anexada com sucesso ao relatório DOCX: {os.path.basename(out_file)}",
+        "file_path": out_file
+    })
+
+
+async def download_docx_endpoint(request: Request):
+    """Download the consolidated Word DOCX report."""
+    report_path = os.path.abspath("reports/Relatorio_Teste_Carga_Black_Friday_EasyLive.docx")
+    if not os.path.exists(report_path):
+        return PlainTextResponse("Relatório DOCX ainda não gerado.", status_code=404)
+    return FileResponse(
+        report_path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename="Relatorio_Teste_Carga_Black_Friday_EasyLive.docx"
+    )
+
+
+async def download_stress_kit_endpoint(request: Request):
+    """Download the self-contained stress test kit for analysts (.zip)."""
+    zip_path = os.path.abspath("exported_stress_test/stress_test_analistas.zip")
+    if not os.path.exists(zip_path):
+        return PlainTextResponse("Kit de teste de estresse ainda não gerado.", status_code=404)
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename="stress_test_analistas.zip"
+    )
+
+
+async def rea_upload_endpoint(request: Request):
+    """Receive uploaded binary (.apk, .xapk, .exe, .elf, etc.) or multiple split APK files, execute the unified 8-stage REA Conveyor Pipeline, and dispatch prompt to VS Code Gemini."""
+    try:
+        form = await request.form()
+        uploaded_items = []
+        for key, value in form.multi_items():
+            if hasattr(value, "filename") and value.filename:
+                uploaded_items.append(value)
+
+        if not uploaded_items:
+            return JSONResponse({"error": "Nenhum arquivo enviado. Envie um ou mais arquivos multipart/form-data."}, status_code=400)
+
+        # Single file upload
+        if len(uploaded_items) == 1:
+            upload_file = uploaded_items[0]
+            raw_filename = os.path.basename(upload_file.filename)
+            safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', raw_filename) or f"binary_{int(time.time())}.bin"
+            dest_path = UPLOAD_DIR / safe_name
+            with dest_path.open("wb") as out_f:
+                while True:
+                    chunk = await upload_file.read(2 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+            target_path = dest_path
+
+        # Multiple split files (e.g. XAPK folder contents: base.apk, config.*.apk, manifest.json)
+        else:
+            bundle_label = None
+            for item in uploaded_items:
+                bn = os.path.basename(item.filename)
+                if bn.lower().endswith(".apk") and not bn.lower().startswith("config.") and bn.lower() != "base.apk":
+                    bundle_label = re.sub(r'[^a-zA-Z0-9_.-]', '_', bn[:-4]) + "_xapk"
+                    break
+            if not bundle_label:
+                bundle_label = f"xapk_bundle_{int(time.time())}"
+
+            bundle_dir = UPLOAD_DIR / bundle_label
+            bundle_dir.mkdir(parents=True, exist_ok=True)
+            for upload_file in uploaded_items:
+                raw_filename = os.path.basename(upload_file.filename)
+                safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', raw_filename) or f"file_{int(time.time())}.bin"
+                target_file = bundle_dir / safe_name
+                with target_file.open("wb") as out_f:
+                    while True:
+                        chunk = await upload_file.read(2 * 1024 * 1024)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+            target_path = bundle_dir
+
+        # Execute Unified 8-Stage REA Conveyor Pipeline on file or split bundle directory!
+        pipeline_res = _execute_rea_conveyor_pipeline(
+            file_path=str(target_path),
+            extract_strings_flag=True,
+            disassemble_entry_flag=True,
+            dispatch_to_gemini_flag=True,
+        )
+        return JSONResponse(pipeline_res)
+    except Exception as e:
+        return JSONResponse({"error": f"Falha no processamento do upload: {str(e)}"}, status_code=500)
+
+
+async def rea_pipeline_endpoint(request: Request):
+    """Execute the unified 8-stage REA Conveyor Pipeline on an existing local binary path."""
+    try:
+        body = await request.json()
+        target_path = body.get("file_path", "")
+        if not target_path:
+            return JSONResponse({"error": "Parâmetro 'file_path' é obrigatório."}, status_code=400)
+
+        extract_strings = body.get("extract_strings", True)
+        disassemble_entry = body.get("disassemble_entry", True)
+        dispatch_to_gemini = body.get("dispatch_to_gemini", True)
+
+        pipeline_res = _execute_rea_conveyor_pipeline(
+            file_path=target_path,
+            extract_strings_flag=extract_strings,
+            disassemble_entry_flag=disassemble_entry,
+            dispatch_to_gemini_flag=dispatch_to_gemini,
+        )
+        return JSONResponse(pipeline_res)
+    except Exception as e:
+        return JSONResponse({"error": f"Falha na esteira REA: {str(e)}"}, status_code=500)
+
+
+async def rea_dispatch_endpoint(request: Request):
+    """Manually re-dispatch a prompt to the open VS Code Gemini session."""
+    try:
+        body = await request.json()
+        prompt = body.get("prompt", "")
+        title = body.get("title", "Amostra REA")
+        conv_id = body.get("conversation_id")
+        if not prompt:
+            return JSONResponse({"error": "Prompt não pode ser vazio"}, status_code=400)
+
+        dispatch_res = _dispatch_to_gemini_session(
+            prompt_text=prompt,
+            conversation_id=conv_id,
+            title=title,
+        )
+        return JSONResponse(dispatch_res)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+async def rea_history_endpoint(request: Request):
+    """List recent binary uploads and triage sessions (both files and split APK bundles)."""
+    try:
+        items = []
+        if UPLOAD_DIR.exists():
+            for f in sorted(UPLOAD_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)[:30]:
+                if f.is_file():
+                    items.append({
+                        "name": f.name,
+                        "path": str(f),
+                        "is_bundle": False,
+                        "size": f.stat().st_size,
+                        "size_human": f"{f.stat().st_size / (1024*1024):.2f} MB" if f.stat().st_size >= 1048576 else f"{f.stat().st_size / 1024:.2f} KB",
+                        "modified": datetime.datetime.fromtimestamp(f.stat().st_mtime, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    })
+                elif f.is_dir():
+                    apk_count = len(list(f.glob("*.apk")))
+                    total_sz = sum(sf.stat().st_size for sf in f.iterdir() if sf.is_file())
+                    items.append({
+                        "name": f"📦 {f.name} ({apk_count} splits)",
+                        "path": str(f),
+                        "is_bundle": True,
+                        "split_count": apk_count,
+                        "size": total_sz,
+                        "size_human": f"{total_sz / (1024*1024):.2f} MB" if total_sz >= 1048576 else f"{total_sz / 1024:.2f} KB",
+                        "modified": datetime.datetime.fromtimestamp(f.stat().st_mtime, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    })
+        return JSONResponse({"total": len(items), "uploads": items})
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+async def rea_export_copy_endpoint(request: Request):
+    """Create a folder inside ~/Documentos/<App_Name>/ with the ready-to-use copy (and merged APK for XAPK) plus all reconstructed source code and architecture documentation."""
+    try:
+        body = await request.json()
+        target_path = body.get("file_path", "")
+        if not target_path:
+            return JSONResponse({"error": "Parâmetro 'file_path' é obrigatório."}, status_code=400)
+        open_folder = body.get("open_folder", True)
+        export_res = _export_reconstructed_workspace(
+            file_path=target_path,
+            open_folder=open_folder,
+        )
+        if export_res.get("error"):
+            return JSONResponse(export_res, status_code=400)
+        return JSONResponse(export_res)
+    except Exception as e:
+        return JSONResponse({"error": f"Falha ao criar cópia e projeto em Documentos: {str(e)}"}, status_code=500)
+
+
+async def artex_status_endpoint(request: Request):
+    """Return full operational status of local ARTEX-CC installation, PG16, Proxy, and active graph."""
+    return JSONResponse(_get_artex_status())
+
+
+async def artex_start_endpoint(request: Request):
+    """Start portable PostgreSQL + ARTEX-CC Web UI & Recording Proxy."""
+    res = _ensure_artex_web()
+    status_code = 200 if res.get("running") else 500
+    return JSONResponse({**res, "status": _get_artex_status()}, status_code=status_code)
+
+
+async def artex_stop_endpoint(request: Request):
+    """Stop the ARTEX-CC Web UI & Proxy process."""
+    res = _stop_artex_web()
+    return JSONResponse({**res, "status": _get_artex_status()})
+
+
+async def artex_tools_endpoint(request: Request):
+    """Return the catalog of 69 ARTEX-CC MCP tools grouped by category."""
+    tools = _get_artex_tools()
+    categories: dict[str, int] = {}
+    for t in tools:
+        cat = t.get("category", "General")
+        categories[cat] = categories.get(cat, 0) + 1
+    return JSONResponse({
+        "total": len(tools),
+        "categories": categories,
+        "tools": tools,
+    })
+
+
+async def artex_execute_tool_endpoint(request: Request):
+    """Execute any of the 69 ARTEX-CC tools via local Streamable HTTP MCP."""
+    tool_name = request.path_params.get("tool_name", "")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    arguments = body.get("arguments", {})
+    if not isinstance(arguments, dict):
+        arguments = {}
+
+    start_time = time.perf_counter()
+    res = _call_artex_mcp_tool(tool_name=tool_name, arguments=arguments)
+    res["duration_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
+    status_code = 500 if ("error" in res and not res.get("success")) else 200
+    return JSONResponse(res, status_code=status_code)
+
+
+async def artex_engagement_endpoint(request: Request):
+    """Create or update an ARTEX-CC engagement goal and set initial exploration goal."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "JSON inválido"}, status_code=400)
+
+    goal = (body.get("goal") or "").strip()
+    description = (body.get("description") or "").strip()
+    target_scope = (body.get("target") or "").strip()
+    mode = body.get("mode", "create")
+
+    if not goal:
+        return JSONResponse({"error": "O campo 'goal' é obrigatório."}, status_code=400)
+
+    if mode == "create":
+        eng_res = _call_artex_mcp_tool(
+            "create_engagement",
+            {"goal": goal, **({"description": description} if description else {})},
+        )
+    else:
+        eng_res = _call_artex_mcp_tool(
+            "update_engagement",
+            {"goal": goal, **({"description": description} if description else {})},
+        )
+
+    goal_res = _call_artex_mcp_tool("set_goals", {"goals": [goal]})
+    scope_res = None
+    if target_scope:
+        kind = "cidr" if "/" in target_scope else ("root_domain" if "." in target_scope else "company")
+        scope_res = _call_artex_mcp_tool(
+            "add_task_scope",
+            {"kind": kind, "value": target_scope, "reason": f"Escopo inicial definido no Dashboard: {goal}"},
+        )
+
+    return JSONResponse({
+        "success": bool(eng_res.get("success")),
+        "engagement_result": eng_res,
+        "goal_result": goal_res,
+        "scope_result": scope_res,
+        "status": _get_artex_status(),
+    })
+
+
+async def artex_ca_cert_endpoint(request: Request):
+    """Download the ARTEX-CC recording proxy MITM CA certificate."""
+    ca_path = ARTEX_DATA / "traffic" / "_ca" / "mitmproxy-ca-cert.pem"
+    if not ca_path.exists():
+        return PlainTextResponse("Certificado CA do ARTEX-CC ainda não gerado.", status_code=404)
+    return FileResponse(
+        ca_path,
+        media_type="application/x-pem-file",
+        filename="artex-mitmproxy-ca-cert.pem",
+    )
+
+
+async def artex_antigravity_models_endpoint(request: Request):
+    """Return all available Antigravity IDE/CLI models."""
+    models = _get_antigravity_models()
+    return JSONResponse({"total": len(models), "models": models})
+
+
+async def artex_antigravity_chat_endpoint(request: Request):
+    """Run an ARTEX-CC prompt using any Antigravity model (CLI or Antigravity IDE ConversationService)."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "JSON inválido"}, status_code=400)
+    prompt = body.get("prompt", "")
+    model = body.get("model", "gemini-4-hydrogen-high")
+    mode = body.get("mode", "cli")
+    conv_id = body.get("conversation_id")
+    res = _run_antigravity_pentest_prompt(
+        prompt=prompt,
+        model=model,
+        conversation_id=conv_id,
+        mode=mode,
+    )
+    status_code = 500 if res.get("error") and not res.get("success") else 200
+    return JSONResponse(res, status_code=status_code)
+
+
 routes = [
     Route("/", endpoint=index_endpoint, methods=["GET"]),
     Route("/api/info", endpoint=info_endpoint, methods=["GET"]),
     Route("/api/skills", endpoint=skills_endpoint, methods=["GET"]),
     Route("/api/tools", endpoint=tools_endpoint, methods=["GET"]),
+    Route("/api/tools/abort", endpoint=abort_tool_endpoint, methods=["POST"]),
+    Route("/api/tools/stress/status", endpoint=stress_status_endpoint, methods=["GET"]),
+    Route("/api/tools/stress/report", endpoint=stress_report_endpoint, methods=["GET"]),
+    Route("/api/tools/stress/append-docx", endpoint=stress_append_docx_endpoint, methods=["POST"]),
+    Route("/api/reports/download-docx", endpoint=download_docx_endpoint, methods=["GET"]),
+    Route("/api/stress-test/export-kit", endpoint=download_stress_kit_endpoint, methods=["GET"]),
     Route("/api/tools/{tool_name}/execute", endpoint=execute_tool_endpoint, methods=["POST"]),
     Route("/api/stealth/status", endpoint=stealth_status_endpoint, methods=["GET"]),
     Route("/api/stealth/configure", endpoint=stealth_configure_endpoint, methods=["POST"]),
     Route("/api/stealth/test", endpoint=stealth_test_endpoint, methods=["POST"]),
+    Route("/api/proxy-pool/status", endpoint=proxy_pool_status_endpoint, methods=["GET"]),
+    Route("/api/proxy-pool/configure", endpoint=proxy_pool_configure_endpoint, methods=["POST"]),
+    Route("/api/proxy-pool/test", endpoint=proxy_pool_test_endpoint, methods=["POST"]),
     Route("/api/memory/timeline", endpoint=memory_timeline_endpoint, methods=["GET"]),
     Route("/api/memory/recall", endpoint=memory_recall_endpoint, methods=["GET"]),
     Route("/api/memory/remember", endpoint=memory_remember_endpoint, methods=["POST"]),
     Route("/api/memory/report", endpoint=memory_report_endpoint, methods=["GET"]),
     Route("/api/memory/clear", endpoint=memory_clear_endpoint, methods=["POST"]),
+    Route("/api/rea/upload", endpoint=rea_upload_endpoint, methods=["POST"]),
+    Route("/api/rea/pipeline", endpoint=rea_pipeline_endpoint, methods=["POST"]),
+    Route("/api/rea/dispatch-prompt", endpoint=rea_dispatch_endpoint, methods=["POST"]),
+    Route("/api/rea/export-copy", endpoint=rea_export_copy_endpoint, methods=["POST"]),
+    Route("/api/rea/history", endpoint=rea_history_endpoint, methods=["GET"]),
+    Route("/api/artex/status", endpoint=artex_status_endpoint, methods=["GET"]),
+    Route("/api/artex/start", endpoint=artex_start_endpoint, methods=["POST"]),
+    Route("/api/artex/stop", endpoint=artex_stop_endpoint, methods=["POST"]),
+    Route("/api/artex/tools", endpoint=artex_tools_endpoint, methods=["GET"]),
+    Route("/api/artex/tools/{tool_name}/execute", endpoint=artex_execute_tool_endpoint, methods=["POST"]),
+    Route("/api/artex/engagement", endpoint=artex_engagement_endpoint, methods=["POST"]),
+    Route("/api/artex/ca-cert", endpoint=artex_ca_cert_endpoint, methods=["GET"]),
+    Route("/api/artex/antigravity/models", endpoint=artex_antigravity_models_endpoint, methods=["GET"]),
+    Route("/api/artex/antigravity/chat", endpoint=artex_antigravity_chat_endpoint, methods=["POST"]),
     Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
 ]
 

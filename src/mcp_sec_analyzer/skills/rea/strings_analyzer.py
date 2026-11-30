@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -50,14 +51,57 @@ def analyze_strings(
 ) -> dict[str, Any]:
     """Analyze strings inside a target binary or file with heuristic categorization."""
     path = Path(target_path).resolve()
-    if not path.exists() or not path.is_file():
-        return {"error": f"File not found: {target_path}"}
+    if not path.exists():
+        return {"error": f"Path not found: {target_path}"}
 
-    # Read binary content (cap reading to 16MB for responsive analysis)
-    max_read_size = 16 * 1024 * 1024
-    with path.open("rb") as f:
-        data = f.read(max_read_size)
+    max_read_size = 12 * 1024 * 1024
+    chunks: list[bytes] = []
+    total_bytes = 0
 
+    def _collect_from_file(f_path: Path, budget: int) -> bytes:
+        buf = bytearray()
+        if zipfile.is_zipfile(f_path):
+            try:
+                with zipfile.ZipFile(f_path, "r") as zf:
+                    # Prioritize classes.dex, .so native libs, and manifest/json files inside APK/XAPK
+                    names = zf.namelist()
+                    prio_names = [
+                        n for n in names
+                        if n.endswith((".dex", ".so", ".json", ".properties", ".conf", ".env"))
+                        or n == "AndroidManifest.xml"
+                    ]
+                    for name in prio_names:
+                        try:
+                            with zf.open(name) as member:
+                                chunk = member.read(min(2 * 1024 * 1024, budget - len(buf)))
+                                buf.extend(chunk)
+                                if len(buf) >= budget:
+                                    break
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        if not buf:
+            try:
+                with f_path.open("rb") as fp:
+                    buf.extend(fp.read(budget))
+            except Exception:
+                pass
+        return bytes(buf)
+
+    # Read binary content from file or aggregate from files in directory
+    if path.is_dir():
+        for f in sorted(path.iterdir()):
+            if f.is_file() and f.suffix.lower() in (".apk", ".so", ".dex", ".json", ".bin", ".exe", ".dll", ".obb"):
+                part = _collect_from_file(f, min(4 * 1024 * 1024, max_read_size - total_bytes))
+                chunks.append(part)
+                total_bytes += len(part)
+                if total_bytes >= max_read_size:
+                    break
+    else:
+        chunks.append(_collect_from_file(path, max_read_size))
+
+    data = b"".join(chunks)
     extracted = extract_raw_strings(data, min_length=min_length)
 
     # Classify strings into categories
@@ -136,8 +180,10 @@ def analyze_strings(
 
     return {
         "file": path.name,
+        "total_strings": total_found,
         "total_unique_strings": total_found,
         "category_counts": counts,
+        "categorized": {k: v[:50] for k, v in categorized.items()},
         "requested_category": category,
         "filter_applied": search_filter,
         "results_returned": min(len(selected_strings), max_results),
