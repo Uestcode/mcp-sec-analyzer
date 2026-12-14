@@ -19,3 +19,6 @@ scratch/
 exported_stress_test/
 .mcp.json
 .agents/mcp_config.json
+
+# Archives
+*.zip
