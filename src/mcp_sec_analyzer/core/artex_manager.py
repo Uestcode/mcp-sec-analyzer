@@ -116,6 +116,7 @@ def ensure_artex_web() -> dict[str, Any]:
 
     ARTEX_DATA.mkdir(parents=True, exist_ok=True)
     if not is_port_open(WEB_HOST, UPSTREAM_WEB_PORT):
+        proxy_arg = "127.0.0.1:0" if is_port_open(PROXY_HOST, PROXY_PORT) else f"{PROXY_HOST}:{PROXY_PORT}"
         log_handle = ARTEX_LOG.open("a", encoding="utf-8")
         try:
             subprocess.Popen(
@@ -129,7 +130,7 @@ def ensure_artex_web() -> dict[str, Any]:
                     "--data",
                     str(ARTEX_DATA),
                     "--proxy",
-                    f"{PROXY_HOST}:{PROXY_PORT}",
+                    proxy_arg,
                     "--web",
                     *(["--claude-bin", str(CLAUDE_BRIDGE_BIN)] if CLAUDE_BRIDGE_BIN.exists() else []),
                 ],

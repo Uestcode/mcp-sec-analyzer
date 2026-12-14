@@ -83,6 +83,57 @@ def parse_package_json(content: str) -> list[tuple[str, str]]:
     return packages
 
 
+def parse_pyproject_toml(content: str) -> list[tuple[str, str]]:
+    """Parse dependencies from pyproject.toml (PEP 621 [project.dependencies] & Poetry)."""
+    import tomllib
+
+    packages: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    try:
+        data = tomllib.loads(content)
+    except Exception:
+        return packages
+
+    def _add_pkg(name: str, spec: str) -> None:
+        clean_name = name.strip().split("[")[0]
+        m = re.search(r"([0-9]+(?:\.[0-9]+){1,3}(?:[a-zA-Z0-9._-]*)?)", spec)
+        if clean_name and m and clean_name.lower() not in seen:
+            seen.add(clean_name.lower())
+            packages.append((clean_name, m.group(1)))
+
+    # 1. PEP 621 [project.dependencies] & [project.optional-dependencies]
+    project = data.get("project", {})
+    if isinstance(project, dict):
+        raw_deps = list(project.get("dependencies", []) or [])
+        opt_deps = project.get("optional-dependencies", {}) or {}
+        if isinstance(opt_deps, dict):
+            for group_list in opt_deps.values():
+                if isinstance(group_list, list):
+                    raw_deps.extend(group_list)
+
+        for dep_line in raw_deps:
+            if not isinstance(dep_line, str):
+                continue
+            dep_clean = dep_line.split(";")[0].strip()
+            m = re.match(r"^([A-Za-z0-9_.\-\[\]]+)\s*(.*)$", dep_clean)
+            if m:
+                _add_pkg(m.group(1), m.group(2))
+
+    # 2. Poetry [tool.poetry.dependencies]
+    poetry = data.get("tool", {}).get("poetry", {})
+    if isinstance(poetry, dict):
+        for section_key in ("dependencies", "dev-dependencies"):
+            sec = poetry.get(section_key, {})
+            if isinstance(sec, dict):
+                for pkg, val in sec.items():
+                    if pkg.lower() == "python":
+                        continue
+                    spec = val.get("version", "") if isinstance(val, dict) else str(val)
+                    _add_pkg(pkg, spec)
+
+    return packages
+
+
 def audit_dependencies(target_path: str) -> dict[str, Any]:
     """Audit project dependencies for known vulnerabilities and CVEs via OSV.dev."""
     path = Path(target_path).resolve()
@@ -101,38 +152,49 @@ def audit_dependencies(target_path: str) -> dict[str, Any]:
     if not manifests_found:
         return {
             "target": str(path),
-            "message": "No recognized dependency manifest found (checked requirements.txt, package.json).",
+            "message": "No recognized dependency manifest found (checked requirements.txt, package.json, pyproject.toml).",
             "vulnerabilities_detected": 0,
         }
 
     results: list[dict[str, Any]] = []
+    checked_packages_detail: list[dict[str, str]] = []
     total_packages_checked = 0
 
     for manifest in manifests_found:
         content = manifest.read_text(encoding="utf-8", errors="ignore")
         if manifest.name == "requirements.txt":
+            ecosystem = "PyPI"
             pkgs = parse_requirements_txt(content)
-            for pkg_name, ver in pkgs:
-                total_packages_checked += 1
-                vulns = query_osv(pkg_name, ver, ecosystem="PyPI")
-                if vulns:
-                    results.append({
-                        "manifest": manifest.name,
-                        "ecosystem": "PyPI",
-                        "package": pkg_name,
-                        "installed_version": ver,
-                        "vulnerabilities_count": len(vulns),
-                        "cves": vulns[:5],
-                    })
+        elif manifest.name == "pyproject.toml":
+            ecosystem = "PyPI"
+            pkgs = parse_pyproject_toml(content)
         elif manifest.name == "package.json":
+            ecosystem = "npm"
             pkgs = parse_package_json(content)
-            for pkg_name, ver in pkgs:
-                total_packages_checked += 1
-                vulns = query_osv(pkg_name, ver, ecosystem="npm")
+        else:
+            ecosystem = "PyPI"
+            pkgs = []
+
+        pending_queries: list[tuple[str, str, str, str]] = []
+        for pkg_name, ver in pkgs:
+            total_packages_checked += 1
+            checked_packages_detail.append({
+                "manifest": manifest.name,
+                "ecosystem": ecosystem,
+                "package": pkg_name,
+                "version": ver,
+            })
+            pending_queries.append((manifest.name, ecosystem, pkg_name, ver))
+
+        if pending_queries:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                vuln_lists = list(pool.map(lambda q: query_osv(q[2], q[3], ecosystem=q[1]), pending_queries))
+            for (m_name, eco, pkg_name, ver), vulns in zip(pending_queries, vuln_lists):
                 if vulns:
                     results.append({
-                        "manifest": manifest.name,
-                        "ecosystem": "npm",
+                        "manifest": m_name,
+                        "ecosystem": eco,
                         "package": pkg_name,
                         "installed_version": ver,
                         "vulnerabilities_count": len(vulns),
@@ -143,6 +205,7 @@ def audit_dependencies(target_path: str) -> dict[str, Any]:
         "target": str(path),
         "manifests_analyzed": [m.name for m in manifests_found],
         "packages_checked": total_packages_checked,
+        "checked_packages": checked_packages_detail[:60],
         "vulnerable_packages_found": len(results),
         "vulnerabilities": results,
     }

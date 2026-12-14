@@ -500,13 +500,31 @@ def inspect_dotnet(file_path: str | None = None) -> dict[str, Any]:
 @skill_tool(skill="rea")
 def rea_doctor() -> dict[str, Any]:
     """Executa diagnóstico do ecossistema de engenharia reversa e verifica ferramentas instaladas."""
+    import shutil
+    import capstone as _cs
+
     ghidra_info = check_ghidra_status()
+    optional_tools = {
+        "ghidra_headless": bool(ghidra_info.get("ghidra_installed")),
+        "jadx": bool(shutil.which("jadx")),
+        "apktool": bool(shutil.which("apktool")),
+        "tor": bool(shutil.which("tor")),
+        "k6": bool(shutil.which("k6")),
+    }
     return {
         "status": "operational",
         "engine": "REA-Equivalent Agentic Reverse Engineering Suite",
-        "fast_path_disassembly": "Capstone Engine v5.0 (Ativo)",
+        "fast_path_disassembly": f"Capstone Engine v{_cs.__version__} (Ativo)",
         "supported_architectures": ["x86 (32-bit)", "x64 (AMD64)", "ARM", "ARM64"],
-        "supported_formats": ["PE (Windows EXE/DLL)", "ELF (Linux)", "Mach-O (macOS)", "Electron ASAR", ".NET CLI", "Android APK/XAPK"],
+        "supported_formats": [
+            "PE (Windows EXE/DLL/SYS - completo)",
+            "ELF (Linux / Android .so - completo c/ XREFs e Call Graph)",
+            "Android APK/XAPK/DEX (completo c/ parser AXML nativo)",
+            ".NET CLI / CLR",
+            "Electron ASAR",
+            "Mach-O (apenas triagem de strings/hashes/entropia)",
+        ],
+        "optional_external_binaries": optional_tools,
         "ghidra_headless": ghidra_info,
     }
 
@@ -673,6 +691,7 @@ def inspect_http_headers(
     url: str,
     use_tor: bool = False,
     proxy: str | None = None,
+    verify_tls: bool = True,
 ) -> dict[str, Any]:
     """Inspeciona cabeçalhos de segurança HTTP e identifica proteções de navegador ausentes ou vazamento de banners.
 
@@ -684,8 +703,9 @@ def inspect_http_headers(
         url: URL web ou domínio alvo (ex: 'https://exemplo.com').
         use_tor: Forçar roteamento pelo nó Tor SOCKS5 mesmo com stealth global inativo (padrão: False).
         proxy: URL customizada de proxy SOCKS5/HTTP (ex: 'socks5://127.0.0.1:9050').
+        verify_tls: Validar cadeia de certificados SSL/TLS (padrão: True).
     """
-    return _inspect_http_headers(target_url=url, use_tor=use_tor, proxy=proxy)
+    return _inspect_http_headers(target_url=url, use_tor=use_tor, proxy=proxy, verify_tls=verify_tls)
 
 
 @server.tool()
@@ -1116,6 +1136,7 @@ def preflight_checkout_readiness(
     cloudflare_and_wazuh_allowlisted: bool = False,
     mysql_maintenance_and_backup_clear: bool = True,
     cleanup_script_ready: bool = True,
+    probe_base_url: str = "",
 ) -> dict[str, Any]:
     """Audita o checklist de pré-requisitos bloqueantes e operacionais antes da rodada de carga em stg ou prd.
 
@@ -1154,6 +1175,7 @@ def preflight_checkout_readiness(
         cloudflare_and_wazuh_allowlisted=cloudflare_and_wazuh_allowlisted,
         mysql_maintenance_and_backup_clear=mysql_maintenance_and_backup_clear,
         cleanup_script_ready=cleanup_script_ready,
+        probe_base_url=probe_base_url,
     )
 
 

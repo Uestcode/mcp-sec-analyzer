@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -67,6 +68,31 @@ CLAUDE_NATIVE_MODELS = {
 }
 
 _MODELS_CACHE: tuple[float, list[dict[str, str]]] = (0.0, [])
+_MODELS_REFRESHING = False
+
+
+def _refresh_antigravity_models_bg() -> None:
+    global _MODELS_CACHE, _MODELS_REFRESHING
+    try:
+        if not os.path.exists(AGY_BIN):
+            return
+        res = subprocess.run([AGY_BIN, "models"], capture_output=True, text=True, timeout=12)
+        if res.returncode == 0:
+            parsed: list[dict[str, str]] = []
+            for raw_line in res.stdout.splitlines():
+                clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", raw_line).strip()
+                if not clean or "Fetching available models" in clean:
+                    continue
+                m = re.match(r"^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$", clean)
+                if m:
+                    mid, lbl = m.group(1).strip(), m.group(2).strip()
+                    parsed.append({"id": mid, "label": lbl, "group": classify_agy_group(mid, lbl)})
+            if parsed:
+                _MODELS_CACHE = (time.time(), parsed)
+    except Exception:
+        pass
+    finally:
+        _MODELS_REFRESHING = False
 
 
 def classify_agy_group(model_id: str, label: str) -> str:
@@ -80,32 +106,14 @@ def classify_agy_group(model_id: str, label: str) -> str:
 
 
 def get_antigravity_models(force: bool = False) -> list[dict[str, str]]:
-    global _MODELS_CACHE
+    global _MODELS_REFRESHING
     now = time.time()
     if not force and _MODELS_CACHE[1] and (now - _MODELS_CACHE[0]) < 300:
         return _MODELS_CACHE[1]
 
-    if not os.path.exists(AGY_BIN):
-        return FALLBACK_AGY_MODELS
-
-    try:
-        res = subprocess.run([AGY_BIN, "models"], capture_output=True, text=True, timeout=12)
-        if res.returncode == 0:
-            parsed: list[dict[str, str]] = []
-            for raw_line in res.stdout.splitlines():
-                # Strip ANSI/spinner chars
-                clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", raw_line).strip()
-                if not clean or "Fetching available models" in clean:
-                    continue
-                m = re.match(r"^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$", clean)
-                if m:
-                    mid, lbl = m.group(1).strip(), m.group(2).strip()
-                    parsed.append({"id": mid, "label": lbl, "group": classify_agy_group(mid, lbl)})
-            if parsed:
-                _MODELS_CACHE = (now, parsed)
-                return parsed
-    except Exception:
-        pass
+    if not _MODELS_REFRESHING and os.path.exists(AGY_BIN):
+        _MODELS_REFRESHING = True
+        threading.Thread(target=_refresh_antigravity_models_bg, daemon=True).start()
 
     return _MODELS_CACHE[1] or FALLBACK_AGY_MODELS
 

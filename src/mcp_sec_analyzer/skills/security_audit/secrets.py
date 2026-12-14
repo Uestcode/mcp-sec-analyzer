@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import re
@@ -11,7 +12,7 @@ from typing import Any
 SECRET_PATTERNS = [
     {
         "name": "AWS Access Key ID",
-        "pattern": re.compile(r"\b(AKIA[0-9A-Z]{16})\b"),
+        "pattern": re.compile(r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
         "severity": "High",
     },
     {
@@ -20,13 +21,18 @@ SECRET_PATTERNS = [
         "severity": "Critical",
     },
     {
-        "name": "Google API Key",
-        "pattern": re.compile(r"\b(AIza[0-9A-Za-z\\-_]{35})\b"),
+        "name": "Google / Firebase API Key",
+        "pattern": re.compile(r"\b(AIza[0-9A-Za-z\-_]{35})\b"),
         "severity": "High",
     },
     {
+        "name": "Stripe Live Secret Key",
+        "pattern": re.compile(r"\b([sr]k_live_[0-9a-zA-Z]{24,})\b"),
+        "severity": "Critical",
+    },
+    {
         "name": "Slack Webhook / Token",
-        "pattern": re.compile(r"(https://hooks\.slack\.com/services/T[a-zA-Z0-9_]+/B[a-zA-Z0-9_]+/[a-zA-Z0-9_]+|xox[baprs]-[0-9a-zA-Z]{10,48})"),
+        "pattern": re.compile(r"(https://hooks\.slack\.com/services/T[a-zA-Z0-9_]+/B[a-zA-Z0-9_]+/[a-zA-Z0-9_]+|xox[baprs]-[0-9a-zA-Z-]{10,48})"),
         "severity": "High",
     },
     {
@@ -35,8 +41,18 @@ SECRET_PATTERNS = [
         "severity": "Medium",
     },
     {
+        "name": "Database URI with Embedded Password",
+        "pattern": re.compile(r"\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/@\"']+?:[^@\s\"']{4,}@[^\s\"']+)"),
+        "severity": "Critical",
+    },
+    {
+        "name": "JWT Token (Hardcoded)",
+        "pattern": re.compile(r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"),
+        "severity": "High",
+    },
+    {
         "name": "Private Key Block",
-        "pattern": re.compile(r"(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----)"),
+        "pattern": re.compile(r"(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |PRIVATE )?KEY(?: BLOCK)?-----)"),
         "severity": "Critical",
     },
     {
@@ -46,8 +62,28 @@ SECRET_PATTERNS = [
     },
 ]
 
+PLACEHOLDER_SUBSTRINGS = ("example", "changeme", "your_", "placeholder", "dummy", "test_only", "xxxx", "****", "<", ">")
 IGNORE_DIRS = {".git", ".venv", "node_modules", "dist", "build", "__pycache__", ".idea", ".vscode", ".mcp_memory"}
 MAX_FILE_SIZE = 4 * 1024 * 1024  # 4MB
+
+
+def _shannon_entropy(text: str) -> float:
+    if not text:
+        return 0.0
+    freq: dict[str, int] = {}
+    for ch in text:
+        freq[ch] = freq.get(ch, 0) + 1
+    length = len(text)
+    return round(-sum((c / length) * math.log2(c / length) for c in freq.values()), 3)
+
+
+def _is_likely_placeholder(val: str) -> bool:
+    low = val.lower()
+    if any(p in low for p in PLACEHOLDER_SUBSTRINGS):
+        return True
+    if len(set(val)) <= 3:
+        return True
+    return False
 
 
 def redact_secret(val: str) -> str:
@@ -58,17 +94,15 @@ def redact_secret(val: str) -> str:
 
 
 def scan_file_for_secrets(file_path: Path) -> list[dict[str, Any]]:
-    """Scan a single file for exposed secrets and credentials."""
+    """Scan a single file for exposed secrets and credentials with entropy validation."""
     findings: list[dict[str, Any]] = []
 
     try:
         if file_path.stat().st_size > MAX_FILE_SIZE:
             return []
 
-        # Read as UTF-8 with fallback
         with file_path.open("r", encoding="utf-8", errors="ignore") as f:
             for line_no, line in enumerate(f, start=1):
-                # Avoid analyzing extremely long compiled lines (e.g. minified JS)
                 if len(line) > 2000:
                     continue
 
@@ -76,11 +110,17 @@ def scan_file_for_secrets(file_path: Path) -> list[dict[str, Any]]:
                     match = rule["pattern"].search(line)
                     if match:
                         raw_match = match.group(1) if match.groups() else match.group(0)
+                        if rule["name"].startswith("Generic") and _is_likely_placeholder(raw_match):
+                            continue
+                        entropy = _shannon_entropy(raw_match)
+                        if rule["name"].startswith("Generic") and entropy < 2.6:
+                            continue
                         findings.append({
                             "rule": rule["name"],
                             "severity": rule["severity"],
                             "file": str(file_path),
                             "line": line_no,
+                            "entropy": entropy,
                             "snippet": redact_secret(raw_match),
                         })
     except Exception:

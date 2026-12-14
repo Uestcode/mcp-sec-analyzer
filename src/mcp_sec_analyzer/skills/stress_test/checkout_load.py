@@ -3284,6 +3284,7 @@ def preflight_checkout_readiness(
     cloudflare_and_wazuh_allowlisted: bool = False,
     mysql_maintenance_and_backup_clear: bool = True,
     cleanup_script_ready: bool = True,
+    probe_base_url: str = "",
 ) -> dict[str, Any]:
     """Audita todos os pré-requisitos bloqueantes, limites de borda (Kong/Cloudflare/Wazuh) e checklist operacional antes da rodada."""
     env_key = (environment or "stg").strip().lower()
@@ -3397,6 +3398,24 @@ def preflight_checkout_readiness(
             "detail": "O ambiente stg só opera de segunda a sexta, das 07:00 às 20:00 BRT. Fora disso o web dorme, o host sai do kong-pub e o controller do ESO para.",
         })
 
+    live_probe: dict[str, Any] | None = None
+    if probe_base_url and probe_base_url.strip():
+        probe_target = probe_base_url.strip().rstrip("/")
+        probe_url = f"{probe_target}/{curr_clean}/products/sku/1"
+        t0 = time.perf_counter()
+        res = _perform_http_request("GET", probe_url, headers={"Accept": "application/json"}, timeout_sec=6.0, ssl_ctx=ssl.create_default_context())
+        latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        live_probe = {
+            "url": probe_url,
+            "status_code": res.get("status_code"),
+            "latency_ms": latency_ms,
+            "error": res.get("error"),
+        }
+        if res.get("error"):
+            warnings.append({"item": "Probe HTTP ao vivo falhou", "detail": f"{probe_url} -> {res.get('error')}"})
+        else:
+            passed_checks.append(f"Probe HTTP ao vivo respondeu status {res.get('status_code')} em {latency_ms} ms.")
+
     ready_to_launch = len(blockers) == 0
 
     return {
@@ -3408,6 +3427,7 @@ def preflight_checkout_readiness(
         "blockers": blockers,
         "warnings": warnings,
         "passed_checks": passed_checks,
+        "live_probe": live_probe,
         "immediate_abort_triggers": [
             "Erro para cliente real (5xx da PicPay ou de outro parceiro no Kong)",
             "OOMKill do pod web ou do sidekiq-default",

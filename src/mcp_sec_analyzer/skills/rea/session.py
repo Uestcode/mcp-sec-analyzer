@@ -17,6 +17,8 @@ class AnalysisSession:
         self.file_bytes: bytes = b""
         self.format: str = "Unknown"
         self.pe: pefile.PE | None = None
+        self.elf_sections: list[dict[str, Any]] = []
+        self.elf_segments: list[dict[str, int]] = []
         self.image_base: int = 0
         self.arch: str = "x64"  # Default assumption, updated on load
         self.entry_point_va: int = 0
@@ -38,6 +40,9 @@ class AnalysisSession:
 
         magic = identify_magic(path)
         self.format = magic["format"]
+        self.pe = None
+        self.elf_sections.clear()
+        self.elf_segments.clear()
         self.procedures.clear()
         self.name_to_va.clear()
 
@@ -133,9 +138,29 @@ class AnalysisSession:
         import io
 
         elf = ELFFile(io.BytesIO(self.file_bytes))
-        self.image_base = 0x400000
+        e_machine = str(elf.header.e_machine)
+        if "AARCH64" in e_machine or "ARM64" in e_machine:
+            self.arch = "arm64"
+        elif "ARM" in e_machine:
+            self.arch = "arm"
+        elif elf.elfclass == 64:
+            self.arch = "x64"
+        else:
+            self.arch = "x86"
+
+        # Record PT_LOAD segments for accurate VA <-> raw offset translation
+        min_vaddr: int | None = None
+        for seg in elf.iter_segments():
+            if seg["p_type"] == "PT_LOAD" and seg["p_filesz"] > 0:
+                vaddr = int(seg["p_vaddr"])
+                offset = int(seg["p_offset"])
+                filesz = int(seg["p_filesz"])
+                self.elf_segments.append({"vaddr": vaddr, "offset": offset, "filesz": filesz})
+                if min_vaddr is None or vaddr < min_vaddr:
+                    min_vaddr = vaddr
+
+        self.image_base = min_vaddr if min_vaddr is not None else 0x400000
         self.entry_point_va = elf.header.e_entry
-        self.arch = "x64" if elf.elfclass == 64 else "x86"
 
         self.procedures[self.entry_point_va] = {
             "name": "entry_point",
@@ -145,8 +170,22 @@ class AnalysisSession:
         }
         self.name_to_va["entry_point"] = self.entry_point_va
 
-        # Load symbols
+        # Load sections (including SHF_EXECINSTR) and symbols
         for section in elf.iter_sections():
+            sh_flags = int(section["sh_flags"])
+            sh_addr = int(section["sh_addr"])
+            sh_offset = int(section["sh_offset"])
+            sh_size = int(section["sh_size"])
+            is_exec = bool(sh_flags & 0x4)  # SHF_EXECINSTR
+            if section["sh_type"] != "SHT_NOBITS" and sh_size > 0:
+                self.elf_sections.append({
+                    "name": section.name,
+                    "va": sh_addr,
+                    "offset": sh_offset,
+                    "size": sh_size,
+                    "executable": is_exec,
+                })
+
             if section["sh_type"] in ("SHT_SYMTAB", "SHT_DYNSYM"):
                 for sym in section.iter_symbols():
                     if sym["st_info"]["type"] == "STT_FUNC" and sym["st_value"] > 0:
@@ -202,12 +241,57 @@ class AnalysisSession:
                         return offset
             return None
 
-        # Fallback for ELF / raw
+        if self.elf_segments:
+            for seg in self.elf_segments:
+                if seg["vaddr"] <= va < seg["vaddr"] + seg["filesz"]:
+                    offset = seg["offset"] + (va - seg["vaddr"])
+                    if 0 <= offset < len(self.file_bytes):
+                        return offset
+
+        # Fallback for raw binaries
         if va >= self.image_base:
             offset = va - self.image_base
             if 0 <= offset < len(self.file_bytes):
                 return offset
         return None
+
+    def raw_offset_to_va(self, raw_offset: int) -> int | None:
+        """Convert a raw file offset to its Virtual Address (VA)."""
+        if self.pe:
+            for sec in self.pe.sections:
+                if sec.PointerToRawData <= raw_offset < sec.PointerToRawData + sec.SizeOfRawData:
+                    return self.image_base + sec.VirtualAddress + (raw_offset - sec.PointerToRawData)
+            return None
+
+        if self.elf_segments:
+            for seg in self.elf_segments:
+                if seg["offset"] <= raw_offset < seg["offset"] + seg["filesz"]:
+                    return seg["vaddr"] + (raw_offset - seg["offset"])
+            return None
+
+        return self.image_base + raw_offset
+
+    def iter_executable_sections(self) -> list[tuple[str, int, bytes]]:
+        """Return executable code sections as (name, start_va, bytes) for PE, ELF, or raw fallback."""
+        sections_out: list[tuple[str, int, bytes]] = []
+        if self.pe:
+            for sec in self.pe.sections:
+                if bool(sec.Characteristics & 0x20000000):  # IMAGE_SCN_MEM_EXECUTE
+                    sec_va = self.image_base + sec.VirtualAddress
+                    sec_data = sec.get_data()
+                    if sec_data:
+                        sec_name = sec.Name.decode("utf-8", errors="ignore").rstrip("\x00")
+                        sections_out.append((sec_name or ".text", sec_va, sec_data))
+        elif self.elf_sections:
+            for sec in self.elf_sections:
+                if sec["executable"] and sec["size"] > 0:
+                    off = sec["offset"]
+                    data = self.file_bytes[off : off + sec["size"]]
+                    if data:
+                        sections_out.append((sec["name"] or ".text", sec["va"], data))
+        elif self.file_bytes:
+            sections_out.append(("raw", self.image_base, self.file_bytes[: 4 * 1024 * 1024]))
+        return sections_out
 
     def read_bytes_at_va(self, va: int, length: int) -> bytes:
         """Read a slice of bytes from a virtual address."""

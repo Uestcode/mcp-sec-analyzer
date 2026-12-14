@@ -194,12 +194,24 @@ def test_tor_connection(proxy_url: str | None = None, timeout: float = 6.0) -> d
         }
 
 
+def _is_proxy_socket_open(proxy_url: str) -> bool:
+    """Return True if the TCP endpoint in proxy_url is currently accepting connections."""
+    try:
+        parsed = urlparse(proxy_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 9050
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
 def configure_stealth_mode(
     enabled: bool = True,
     proxy_url: str = "socks5://127.0.0.1:9050",
     dns_over_tor: bool = True,
 ) -> dict[str, Any]:
-    """Configure and toggle the global stealth mode."""
+    """Configure and toggle the global stealth mode, checking local Tor availability and proxy pool fallback."""
     normalized = normalize_proxy_url(proxy_url, dns_over_tor=dns_over_tor)
     cfg = load_stealth_config()
     cfg["enabled"] = bool(enabled)
@@ -207,13 +219,36 @@ def configure_stealth_mode(
     cfg["dns_over_tor"] = bool(dns_over_tor)
     save_stealth_config(cfg)
 
+    tor_reachable = _is_proxy_socket_open(normalized) if enabled else False
+    fallback_proxy = None
+    if enabled and not tor_reachable:
+        try:
+            from .proxy_pool import get_proxy_for_iteration, is_proxy_pool_enabled
+            if is_proxy_pool_enabled():
+                fallback_proxy = get_proxy_for_iteration(0)
+        except Exception:
+            fallback_proxy = None
+
     status_str = "ATIVO" if enabled else "DESATIVADO"
+    warning = None
+    if enabled and not tor_reachable:
+        if fallback_proxy:
+            warning = f"Daemon Tor inacessível em {normalized}; fallback automático para Proxy Pool ativo ({fallback_proxy})."
+        else:
+            warning = (
+                f"Modo Stealth salvo, porém o nó Tor ({normalized}) não está escutando neste host. "
+                "Inicie o serviço 'tor' na porta 9050 ou ative o Pool de Proxies."
+            )
+
     return {
-        "status": "success",
+        "status": "success" if (not enabled or tor_reachable or bool(fallback_proxy)) else "warning_tor_offline",
         "stealth_mode": enabled,
+        "tor_reachable": tor_reachable,
         "proxy_url": normalized,
+        "fallback_proxy_pool": fallback_proxy,
         "dns_over_tor": dns_over_tor,
-        "message": f"Modo Stealth {status_str}! Tráfego configurado para o nó Onion {normalized}.",
+        "warning": warning,
+        "message": warning or f"Modo Stealth {status_str}! Tráfego configurado para {normalized}.",
     }
 
 
@@ -224,13 +259,22 @@ def is_stealth_active() -> bool:
 
 
 def get_active_proxy(force_tor: bool = False, custom_proxy: str | None = None) -> str | None:
-    """Get active proxy URL if stealth is on or forced."""
+    """Get active proxy URL if stealth is on/reachable, or fallback to Proxy Pool when configured."""
     if custom_proxy and custom_proxy.strip():
         return normalize_proxy_url(custom_proxy.strip())
 
     cfg = load_stealth_config()
     if force_tor or cfg.get("enabled", False):
         proxy = cfg.get("proxy_url", "socks5://127.0.0.1:9050")
-        return normalize_proxy_url(proxy, dns_over_tor=cfg.get("dns_over_tor", True))
+        normalized = normalize_proxy_url(proxy, dns_over_tor=cfg.get("dns_over_tor", True))
+        if force_tor or _is_proxy_socket_open(normalized):
+            return normalized
+
+    try:
+        from .proxy_pool import get_proxy_for_iteration, is_proxy_pool_enabled
+        if is_proxy_pool_enabled():
+            return get_proxy_for_iteration(0)
+    except Exception:
+        pass
 
     return None

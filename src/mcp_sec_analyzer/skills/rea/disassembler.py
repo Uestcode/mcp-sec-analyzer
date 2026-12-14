@@ -61,15 +61,21 @@ def disassemble_window(
         # Identify control-flow metadata
         mnemonic = insn.mnemonic.lower()
         is_call = mnemonic in ("call", "bl", "blr")
-        is_return = mnemonic in ("ret", "retn", "bx lr")
-        is_jump = mnemonic.startswith("j") or mnemonic in ("b", "bx")
+        is_return = mnemonic in ("ret", "retn", "bx lr") or (mnemonic == "ret" and session.arch == "arm64")
+        is_jump = mnemonic.startswith("j") or mnemonic in ("b", "bx", "br", "cbz", "cbnz")
 
-        # Try to resolve call / jump destination symbol
+        # Try to resolve call / jump destination symbol across x86/x64/ARM/ARM64
         target_info = None
         if (is_call or is_jump) and insn.operands:
             for op in insn.operands:
-                if op.type == capstone.x86.X86_OP_IMM if session.arch in ("x86", "x64") else False:
+                imm_va: int | None = None
+                if session.arch in ("x86", "x64") and op.type == capstone.x86.X86_OP_IMM:
                     imm_va = op.imm
+                elif session.arch == "arm64" and hasattr(capstone, "arm64") and op.type == capstone.arm64.ARM64_OP_IMM:
+                    imm_va = op.imm
+                elif session.arch == "arm" and hasattr(capstone, "arm") and op.type == capstone.arm.ARM_OP_IMM:
+                    imm_va = op.imm
+                if imm_va is not None:
                     symbol = session.procedures.get(imm_va, {}).get("name")
                     target_info = {"address": hex(imm_va), "symbol": symbol}
                     break

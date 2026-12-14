@@ -9,6 +9,29 @@ from .session import AnalysisSession
 from .disassembler import get_capstone_engine, get_procedure_instructions
 
 
+def _resolve_call_operand(session: AnalysisSession, insn: capstone.CsInsn) -> tuple[int | None, str | None]:
+    """Resolve call target VA and symbol across x86, x64, ARM, and ARM64."""
+    if not insn.operands:
+        return None, None
+    op = insn.operands[0]
+    if session.arch in ("x86", "x64"):
+        if op.type == capstone.x86.X86_OP_IMM:
+            va = op.imm
+            return va, session.procedures.get(va, {}).get("name", hex(va))
+        if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
+            va = insn.address + insn.size + op.mem.disp
+            return va, session.procedures.get(va, {}).get("name", f"GOT_IAT_{hex(va)}")
+    elif session.arch == "arm64" and hasattr(capstone, "arm64"):
+        if op.type == capstone.arm64.ARM64_OP_IMM:
+            va = op.imm
+            return va, session.procedures.get(va, {}).get("name", hex(va))
+    elif session.arch == "arm" and hasattr(capstone, "arm"):
+        if op.type == capstone.arm.ARM_OP_IMM:
+            va = op.imm
+            return va, session.procedures.get(va, {}).get("name", hex(va))
+    return None, None
+
+
 def extract_procedure_callees(session: AnalysisSession, target_va: int) -> list[dict[str, Any]]:
     """Extract all outgoing function calls made by a procedure."""
     instructions = get_procedure_instructions(session, target_va, max_instructions=200)
@@ -18,21 +41,7 @@ def extract_procedure_callees(session: AnalysisSession, target_va: int) -> list[
     for insn in instructions:
         if insn.mnemonic.lower() in ("call", "bl", "blr"):
             target_desc = insn.op_str
-            resolved_name = None
-            resolved_va = None
-
-            # 1. Direct immediate call (e.g. call 0x140001000)
-            if insn.operands and insn.operands[0].type == capstone.x86.X86_OP_IMM:
-                resolved_va = insn.operands[0].imm
-                resolved_name = session.procedures.get(resolved_va, {}).get("name", hex(resolved_va))
-
-            # 2. RIP-relative memory call to IAT (e.g. call qword ptr [rip + 0x2450])
-            elif insn.operands and insn.operands[0].type == capstone.x86.X86_OP_MEM:
-                mem = insn.operands[0].mem
-                if mem.base == capstone.x86.X86_REG_RIP:
-                    target_iat_va = insn.address + insn.size + mem.disp
-                    resolved_va = target_iat_va
-                    resolved_name = session.procedures.get(target_iat_va, {}).get("name", f"IAT_{hex(target_iat_va)}")
+            resolved_va, resolved_name = _resolve_call_operand(session, insn)
 
             call_entry = {
                 "call_site": hex(insn.address),
@@ -50,34 +59,35 @@ def extract_procedure_callees(session: AnalysisSession, target_va: int) -> list[
 
 
 def find_procedure_callers(session: AnalysisSession, target_va: int, max_callers: int = 50) -> list[dict[str, Any]]:
-    """Scan code sections to discover callers that invoke the target address."""
-    if not session.is_loaded() or not session.pe:
+    """Scan executable sections (PE, ELF, or raw) to discover callers invoking target_va."""
+    if not session.is_loaded():
+        return []
+
+    exec_sections = session.iter_executable_sections()
+    if not exec_sections:
         return []
 
     cs = get_capstone_engine(session.arch)
     callers: list[dict[str, Any]] = []
+    proc_vas = sorted(session.procedures.keys())
 
-    # Find executable sections
-    for sec in session.pe.sections:
-        if bool(sec.Characteristics & 0x20000000):  # IMAGE_SCN_MEM_EXECUTE
-            sec_va = session.image_base + sec.VirtualAddress
-            sec_data = sec.get_data()
-            if not sec_data:
-                continue
-
-            for insn in cs.disasm(sec_data, sec_va):
-                if insn.mnemonic.lower() in ("call", "bl") and insn.operands:
-                    # Check direct call
-                    if insn.operands[0].type == capstone.x86.X86_OP_IMM and insn.operands[0].imm == target_va:
-                        # Find enclosing function
-                        caller_proc = session.procedures.get(insn.address, {}).get("name")
-                        callers.append({
-                            "caller_address": hex(insn.address),
-                            "enclosing_symbol": caller_proc or "sub_" + hex(insn.address),
-                            "instruction": f"{insn.mnemonic} {insn.op_str}",
-                        })
-                        if len(callers) >= max_callers:
-                            return callers
+    for _, sec_va, sec_data in exec_sections:
+        for insn in cs.disasm(sec_data, sec_va):
+            if insn.mnemonic.lower() in ("call", "bl") and insn.operands:
+                resolved_va, _ = _resolve_call_operand(session, insn)
+                if resolved_va == target_va:
+                    caller_proc = session.procedures.get(insn.address, {}).get("name")
+                    if not caller_proc and proc_vas:
+                        preceding = [va for va in proc_vas if va <= insn.address]
+                        if preceding:
+                            caller_proc = session.procedures[preceding[-1]].get("name")
+                    callers.append({
+                        "caller_address": hex(insn.address),
+                        "enclosing_symbol": caller_proc or "sub_" + hex(insn.address),
+                        "instruction": f"{insn.mnemonic} {insn.op_str}",
+                    })
+                    if len(callers) >= max_callers:
+                        return callers
 
     return callers
 

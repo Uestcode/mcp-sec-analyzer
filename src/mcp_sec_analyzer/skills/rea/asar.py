@@ -119,7 +119,12 @@ def extract_asar_archive(
             if filter_pattern and filter_pattern.lower() not in rel_path.lower():
                 continue
 
-            target_dest = out_dir / rel_path.replace("/", "\\")
+            parts = [p for p in rel_path.replace("\\", "/").split("/") if p and p not in (".", "..")]
+            if not parts:
+                continue
+            target_dest = (out_dir / Path(*parts)).resolve()
+            if out_dir != target_dest and out_dir not in target_dest.parents:
+                continue
             target_dest.parent.mkdir(parents=True, exist_ok=True)
 
             if not entry.get("unpacked", False) and entry["size"] > 0:

@@ -14,9 +14,9 @@ def find_xrefs_to_name(
     target_name: str,
     max_results: int = 50,
 ) -> dict[str, Any]:
-    """Find all code cross-references (xrefs) to a function, string, symbol, or address."""
-    if not session.is_loaded() or not session.pe:
-        return {"error": "No binary loaded or binary is not in PE format. Use 'open_binary' first."}
+    """Find code cross-references (xrefs) to a function, string, symbol, or address in PE/ELF binaries."""
+    if not session.is_loaded():
+        return {"error": "No binary loaded. Use 'open_binary' first."}
 
     # Resolve target to address if possible
     target_va: int | None = None
@@ -31,12 +31,9 @@ def find_xrefs_to_name(
         target_bytes = target_name.encode("utf-8")
         idx = session.file_bytes.find(target_bytes)
         while idx != -1:
-            # Convert raw offset to VA
-            for sec in session.pe.sections:
-                if sec.PointerToRawData <= idx < sec.PointerToRawData + sec.SizeOfRawData:
-                    s_rva = sec.VirtualAddress + (idx - sec.PointerToRawData)
-                    string_vas.append(session.image_base + s_rva)
-                    break
+            sva = session.raw_offset_to_va(idx)
+            if sva is not None:
+                string_vas.append(sva)
             idx = session.file_bytes.find(target_bytes, idx + 1)
             if len(string_vas) >= 10:
                 break
@@ -55,57 +52,66 @@ def find_xrefs_to_name(
             "xrefs": [],
         }
 
+    exec_sections = session.iter_executable_sections()
+    if not exec_sections:
+        return {
+            "target": target_name,
+            "error": "No executable code sections found in binary for XREF scanning.",
+            "xrefs_found": 0,
+            "xrefs": [],
+        }
+
     cs = get_capstone_engine(session.arch)
     results = []
+    sorted_proc_vas = sorted(session.procedures.keys())
 
-    # Scan executable sections
-    for sec in session.pe.sections:
-        if bool(sec.Characteristics & 0x20000000):  # IMAGE_SCN_MEM_EXECUTE
-            sec_va = session.image_base + sec.VirtualAddress
-            sec_data = sec.get_data()
-            if not sec_data:
-                continue
+    for _, sec_va, sec_data in exec_sections:
+        for insn in cs.disasm(sec_data, sec_va):
+            ref_found = False
 
-            for insn in cs.disasm(sec_data, sec_va):
-                ref_found = False
-
-                # 1. RIP-relative memory addressing (common in x64: lea rcx, [rip + disp])
-                if insn.operands:
-                    for op in insn.operands:
-                        if op.type == capstone.x86.X86_OP_MEM:
-                            mem = op.mem
-                            if mem.base == capstone.x86.X86_REG_RIP:
-                                resolved_addr = insn.address + insn.size + mem.disp
-                                if resolved_addr in all_target_vas:
-                                    ref_found = True
-                                    break
-                        elif op.type == capstone.x86.X86_OP_IMM:
-                            if op.imm in all_target_vas:
+            if insn.operands:
+                for op in insn.operands:
+                    if session.arch in ("x86", "x64"):
+                        if op.type == capstone.x86.X86_OP_MEM and op.mem.base == capstone.x86.X86_REG_RIP:
+                            resolved_addr = insn.address + insn.size + op.mem.disp
+                            if resolved_addr in all_target_vas:
                                 ref_found = True
                                 break
+                        elif op.type == capstone.x86.X86_OP_IMM and op.imm in all_target_vas:
+                            ref_found = True
+                            break
+                    elif session.arch == "arm64" and hasattr(capstone, "arm64"):
+                        if op.type == capstone.arm64.ARM64_OP_IMM and op.imm in all_target_vas:
+                            ref_found = True
+                            break
+                    elif session.arch == "arm" and hasattr(capstone, "arm"):
+                        if op.type == capstone.arm.ARM_OP_IMM and op.imm in all_target_vas:
+                            ref_found = True
+                            break
 
-                if ref_found:
-                    # Find nearest preceding procedure
-                    enclosing = session.procedures.get(insn.address, {}).get("name")
-                    if not enclosing:
-                        # Find closest procedure VA <= insn.address
-                        candidates = [va for va in session.procedures if va <= insn.address]
-                        if candidates:
-                            closest_va = max(candidates)
-                            enclosing = session.procedures[closest_va].get("name")
+            if ref_found:
+                enclosing = session.procedures.get(insn.address, {}).get("name")
+                if not enclosing and sorted_proc_vas:
+                    candidates = [va for va in sorted_proc_vas if va <= insn.address]
+                    if candidates:
+                        enclosing = session.procedures[candidates[-1]].get("name")
 
-                    results.append({
-                        "referrer_address": hex(insn.address),
-                        "instruction": f"{insn.mnemonic} {insn.op_str}",
-                        "enclosing_procedure": enclosing or "sub_" + hex(insn.address),
-                        "target": target_name,
-                    })
+                results.append({
+                    "referrer_address": hex(insn.address),
+                    "instruction": f"{insn.mnemonic} {insn.op_str}",
+                    "enclosing_procedure": enclosing or "sub_" + hex(insn.address),
+                    "target": target_name,
+                })
 
-                    if len(results) >= max_results:
-                        break
+                if len(results) >= max_results:
+                    break
+        if len(results) >= max_results:
+            break
 
     return {
         "target": target_name,
+        "format": session.format,
+        "architecture": session.arch,
         "matched_addresses": [hex(v) for v in all_target_vas],
         "xrefs_found": len(results),
         "xrefs": results,

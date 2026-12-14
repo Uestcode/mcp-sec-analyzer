@@ -99,20 +99,31 @@ def generate_pseudocode(session: AnalysisSession, target: str | int) -> dict[str
 
         # Calls
         if mnemonic in ("call", "bl", "blr"):
-            # Resolve target symbol if possible
+            # Resolve target symbol across architectures
             target_name = op_str
-            if insn.operands and insn.operands[0].type == capstone.x86.X86_OP_IMM:
-                target_name = session.procedures.get(insn.operands[0].imm, {}).get("name", op_str)
+            if insn.operands:
+                op0 = insn.operands[0]
+                if session.arch in ("x86", "x64") and op0.type == capstone.x86.X86_OP_IMM:
+                    target_name = session.procedures.get(op0.imm, {}).get("name", op_str)
+                elif session.arch in ("x86", "x64") and op0.type == capstone.x86.X86_OP_MEM and op0.mem.base == capstone.x86.X86_REG_RIP:
+                    iat_va = insn.address + insn.size + op0.mem.disp
+                    target_name = session.procedures.get(iat_va, {}).get("name", op_str)
+                elif session.arch == "arm64" and hasattr(capstone, "arm64") and op0.type == capstone.arm64.ARM64_OP_IMM:
+                    target_name = session.procedures.get(op0.imm, {}).get("name", op_str)
+                elif session.arch == "arm" and hasattr(capstone, "arm") and op0.type == capstone.arm.ARM_OP_IMM:
+                    target_name = session.procedures.get(op0.imm, {}).get("name", op_str)
 
             if session.arch == "x64":
                 lines.append(f"{indent}rax = {target_name}(rcx, rdx, r8, r9); /* {addr_hex} */")
+            elif session.arch == "arm64":
+                lines.append(f"{indent}x0 = {target_name}(x0, x1, x2, x3); /* {addr_hex} */")
             else:
-                lines.append(f"{indent}eax = {target_name}(); /* {addr_hex} */")
+                lines.append(f"{indent}ret_val = {target_name}(); /* {addr_hex} */")
             continue
 
         # Return
         if mnemonic in ("ret", "retn", "bx lr"):
-            ret_reg = "rax" if session.arch == "x64" else "eax"
+            ret_reg = "x0" if session.arch == "arm64" else ("rax" if session.arch == "x64" else "eax")
             lines.append(f"{indent}return {ret_reg}; /* {addr_hex} */")
             continue
 
@@ -154,6 +165,8 @@ def generate_pseudocode(session: AnalysisSession, target: str | int) -> dict[str
     return {
         "procedure_name": proc_name,
         "address": hex(start_va),
+        "architecture": session.arch,
+        "engine": "Capstone Heuristic Lifter (fast-path; sem reconstrução completa de CFG/SSA)",
         "total_lines": len(lines),
         "code": "\n".join(lines),
     }

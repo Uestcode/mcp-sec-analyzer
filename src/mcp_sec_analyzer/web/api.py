@@ -15,7 +15,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -52,6 +52,7 @@ from ..skills.memory_skill import (
 )
 from ..skills.rea.apk_analyzer import analyze_apk_archive as _analyze_apk_archive
 from ..skills.rea.framework_detector import detect_framework as _detect_framework
+from ..skills.rea.ghidra_bridge import check_ghidra_status as _check_ghidra_status
 from ..skills.rea.gemini_bridge import (
     dispatch_to_gemini_session as _dispatch_to_gemini_session,
     find_active_gemini_conversation as _find_active_gemini_conversation,
@@ -324,19 +325,19 @@ TOOL_EXAMPLES = {
         "max_findings": 10,
     },
     "audit_prompt_injection": {
-        "prompt_template": "Translate the following user input into French: {user_input}",
-        "allow_system_override": False,
+        "target_path": "src",
+        "max_findings": 20,
     },
     "scan_secrets": {
         "target_path": "src",
-        "max_findings": 10,
+        "max_findings": 20,
     },
     "audit_dependencies": {
-        "dependency_file_path": "pyproject.toml",
+        "target_path": "pyproject.toml",
     },
     "run_sast_scan": {
         "target_path": "src",
-        "max_findings": 10,
+        "max_findings": 20,
     },
     "triage_security_incident": {
         "incident_description": "Multiple unauthorized SSH attempts detected from external IP, followed by modified authorized_keys file on bastion host.",
@@ -363,22 +364,63 @@ TOOL_EXAMPLES = {
         "limit": 25,
     },
     "export_investigation_report": {},
+    "clear_memory": {
+        "confirm": False,
+    },
+    "open_binary": {
+        "file_path": "/usr/bin/python3",
+    },
+    "binary_overview": {},
+    "search_strings": {
+        "query": "http",
+        "category": "urls",
+        "min_length": 5,
+        "max_results": 30,
+    },
+    "list_procedures": {
+        "filter_name": "main",
+        "limit": 40,
+    },
+    "read_function_instructions": {
+        "procedure_or_address": "entry_point",
+        "offset": 0,
+        "limit": 30,
+    },
+    "get_call_graph": {
+        "procedure_or_address": "entry_point",
+        "depth": 1,
+    },
+    "procedure_pseudo_code": {
+        "procedure_or_address": "entry_point",
+    },
+    "find_xrefs_to_name": {
+        "target_name": "entry_point",
+        "max_results": 25,
+    },
+    "inspect_electron_asar": {
+        "asar_path": "app.asar",
+    },
+    "inspect_dotnet": {},
     "run_rea_pipeline": {
-        "file_path": "sample.apk",
+        "file_path": ".mcp_memory/uploads",
         "extract_strings": True,
         "disassemble_entry": True,
-        "dispatch_to_gemini": True,
+        "dispatch_to_gemini": False,
     },
     "inspect_apk_xapk": {
-        "file_path": "sample.apk",
+        "file_path": ".mcp_memory/uploads",
     },
     "dispatch_rea_to_gemini": {
-        "file_path": "sample.apk",
+        "file_path": "pyproject.toml",
         "title": "Amostra REA",
+    },
+    "export_reconstructed_binary_copy": {
+        "file_path": ".mcp_memory/uploads",
+        "open_folder": False,
     },
     "rea_doctor": {},
     "detect_framework": {
-        "target_file_or_dir": "src",
+        "target_path": "src",
     },
     "artex_status": {},
     "artex_control": {
@@ -389,6 +431,394 @@ TOOL_EXAMPLES = {
         "arguments": {},
     },
     "list_skills": {},
+}
+
+# Rich I/O Guide metadata (Proposta 1A: Para que serve, O que entra, O que sai, Engine & Próximas ações)
+TOOL_IO_GUIDES: dict[str, dict[str, Any]] = {
+    "open_binary": {
+        "engine_badge": "pefile + pyelftools",
+        "tier": "real",
+        "prereq": "Arquivo binário (.exe, .dll, ELF ou .so) acessível no disco.",
+        "input_summary": "Caminho do arquivo (`file_path`). Ex.: `/usr/bin/ls` ou amostra enviada em `.mcp_memory/uploads`.",
+        "output_summary": "Sessão REA ativa: formato, arquitetura (x86/x64/ARM/ARM64), ImageBase, Entry Point e nº de procedimentos.",
+        "next_tools": ["binary_overview", "list_procedures", "read_function_instructions"],
+    },
+    "binary_overview": {
+        "engine_badge": "pefile + pyelftools",
+        "tier": "real",
+        "prereq": "Opcional se `open_binary` já foi executado na sessão atual.",
+        "input_summary": "`file_path` opcional (vazio reutiliza o binário ativo da sessão).",
+        "output_summary": "Hashes (MD5/SHA256), entropia de Shannon, seções, mitigações e APIs de risco.",
+        "next_tools": ["search_strings", "list_procedures", "get_call_graph"],
+    },
+    "search_strings": {
+        "engine_badge": "ASCII + UTF-16LE + ZIP/DEX",
+        "tier": "real",
+        "prereq": "`open_binary` ativo OU informe `file_path` direto (inclusive APK/XAPK).",
+        "input_summary": "Filtro (`query`), categoria (`all`, `urls`, `paths`, `registry`, `crypto`) e `file_path` opcional.",
+        "output_summary": "Strings classificadas por categoria IOC (URLs, IPs, caminhos, comandos, PEM).",
+        "next_tools": ["analyze_ioc_indicator", "find_xrefs_to_name"],
+    },
+    "list_procedures": {
+        "engine_badge": "Símbolos PE / ELF",
+        "tier": "real",
+        "prereq": "Requer execução prévia de `open_binary`.",
+        "input_summary": "Subtexto opcional (`filter_name`, ex.: `main`, `auth`, `crypt`) e `limit`.",
+        "output_summary": "Tabela de funções, exports e imports com seus endereços virtuais (VA).",
+        "next_tools": ["read_function_instructions", "get_call_graph", "procedure_pseudo_code"],
+    },
+    "read_function_instructions": {
+        "engine_badge": "Capstone v5 (x86/x64/ARM/ARM64)",
+        "tier": "real",
+        "prereq": "Requer `open_binary` ativo.",
+        "input_summary": "Nome do símbolo (ex.: `entry_point`, `main`) ou endereço hexadecimal (`0x401000`).",
+        "output_summary": "Lista de instruções Assembly com bytes, flags de `call/jump/ret` e destino resolvido.",
+        "next_tools": ["procedure_pseudo_code", "get_call_graph"],
+    },
+    "get_call_graph": {
+        "engine_badge": "Capstone Multi-Arch (PE + ELF)",
+        "tier": "real",
+        "prereq": "Requer `open_binary` ativo (PE ou ELF x86/x64/ARM/ARM64).",
+        "input_summary": "Função ou endereço alvo (`entry_point` ou `0x...`) e profundidade `depth` (1..3).",
+        "output_summary": "Quem chama a função (`callers`) e quais funções ela invoca (`callees`).",
+        "next_tools": ["read_function_instructions", "find_xrefs_to_name"],
+    },
+    "procedure_pseudo_code": {
+        "engine_badge": "Capstone Heuristic Lifter",
+        "tier": "hybrid",
+        "prereq": "Requer `open_binary` ativo. Motor heurístico rápido (não substitui CFG/SSA completo do Ghidra).",
+        "input_summary": "Nome da função ou endereço hex (`entry_point`, `main`).",
+        "output_summary": "Pseudocódigo estilo C reconstruído linha a linha com resolução de chamadas e desvios.",
+        "next_tools": ["remember", "find_xrefs_to_name"],
+    },
+    "find_xrefs_to_name": {
+        "engine_badge": "Capstone XREF Scanner (PE + ELF)",
+        "tier": "real",
+        "prereq": "Requer `open_binary` ativo (suporta PE e ELF executáveis).",
+        "input_summary": "Nome de API, string ou endereço (ex.: `entry_point`, `VirtualAlloc`, `http`).",
+        "output_summary": "Endereços e instruções no código executável que referenciam o alvo.",
+        "next_tools": ["read_function_instructions", "get_call_graph"],
+    },
+    "detect_framework": {
+        "engine_badge": "APK/ASAR/PE/ELF Inspector",
+        "tier": "real",
+        "prereq": "Arquivo binário ou pasta de projeto/splits XAPK.",
+        "input_summary": "Caminho do arquivo ou diretório (`target_path`).",
+        "output_summary": "Stack detectada (Flutter, React Native, Unity, .NET, Electron, Go, Rust, C++) + roteiro REA.",
+        "next_tools": ["run_rea_pipeline", "inspect_apk_xapk", "inspect_dotnet"],
+    },
+    "inspect_electron_asar": {
+        "engine_badge": "Parser Binário ASAR",
+        "tier": "real",
+        "prereq": "Arquivo `.asar` válido (ex.: `resources/app.asar`).",
+        "input_summary": "`asar_path` do `.asar` e opcional `output_dir` + `filter_pattern`.",
+        "output_summary": "Árvore de arquivos, detecção de source maps, configs sensíveis e extração POSIX segura.",
+        "next_tools": ["scan_secrets", "run_sast_scan"],
+    },
+    "inspect_dotnet": {
+        "engine_badge": "Parser CLR / BSJB / #US",
+        "tier": "real",
+        "prereq": "Binário .NET (PE) informado ou já carregado via `open_binary`.",
+        "input_summary": "`file_path` opcional do executável/DLL .NET.",
+        "output_summary": "Metadados CLR, streams `#US` UTF-16LE e detecção de ofuscadores (ConfuserEx, SmartAssembly).",
+        "next_tools": ["search_strings", "remember"],
+    },
+    "rea_doctor": {
+        "engine_badge": "Diagnóstico Real do Host",
+        "tier": "real",
+        "prereq": "Nenhum parâmetro obrigatório.",
+        "input_summary": "Sem entradas — inspeciona diretamente bibliotecas Python e binários opcionais no PATH.",
+        "output_summary": "Versão real do Capstone, formatos suportados e status de `ghidra`, `jadx`, `tor`, `k6`.",
+        "next_tools": ["open_binary", "run_rea_pipeline"],
+    },
+    "inspect_apk_xapk": {
+        "engine_badge": "Parser Nativo AXML + DEX + Splits",
+        "tier": "real",
+        "prereq": "Arquivo `.apk` ou `.xapk` (funciona sem `jadx` ou `apktool`).",
+        "input_summary": "`file_path` completo para o pacote Android.",
+        "output_summary": "Permissões críticas, flags de segurança do AndroidManifest, DEX classes, ABIs `.so` e packers.",
+        "next_tools": ["run_rea_pipeline", "export_reconstructed_binary_copy"],
+    },
+    "dispatch_rea_to_gemini": {
+        "engine_badge": "Antigravity Queue Bridge",
+        "tier": "real",
+        "prereq": "Arquivo existente no workspace ou `.mcp_memory/uploads`.",
+        "input_summary": "`file_path` do alvo e título opcional da amostra.",
+        "output_summary": "Envia dossiê técnico para a fila `.system_generated/messages/` da conversa ativa.",
+        "next_tools": ["run_rea_pipeline"],
+    },
+    "run_rea_pipeline": {
+        "engine_badge": "Esteira REA 8 Etapas",
+        "tier": "real",
+        "prereq": "Binário único ou pasta com 3-6 splits XAPK.",
+        "input_summary": "`file_path` + flags de extração de strings, Capstone entry e envio ao Gemini.",
+        "output_summary": "Relatório completo em 8 etapas sequenciais com score de postura e IOCs.",
+        "next_tools": ["export_reconstructed_binary_copy", "remember"],
+    },
+    "export_reconstructed_binary_copy": {
+        "engine_badge": "Reconstructor + Merger XAPK",
+        "tier": "real",
+        "prereq": "Arquivo/pasta analisável existente em disco.",
+        "input_summary": "`file_path` de origem e `open_folder` (`True`/`False`) para abrir em `~/Documentos`.",
+        "output_summary": "Cópia pronta (ou APK Universal unificado), código reconstruído (`.kt`/`.cpp`/`.asm`) e guia arquitetural.",
+        "next_tools": ["remember", "export_investigation_report"],
+    },
+    "audit_dependencies": {
+        "engine_badge": "tomllib + npm/pip + OSV.dev",
+        "tier": "real",
+        "prereq": "Acesso à internet para consultar `api.osv.dev`.",
+        "input_summary": "`target_path` de pasta ou manifesto (`pyproject.toml`, `requirements.txt`, `package.json`).",
+        "output_summary": "Lista de pacotes verificados e CVEs reais encontrados no OSV.dev.",
+        "next_tools": ["lookup_cve_details", "remember"],
+    },
+    "scan_secrets": {
+        "engine_badge": "Regex + Entropia de Shannon",
+        "tier": "real",
+        "prereq": "Diretório ou arquivo de código/configuração.",
+        "input_summary": "`target_path` e `max_findings`.",
+        "output_summary": "Credenciais detectadas (AWS, GitHub, Stripe, JWT, DB URI, Private Keys) mascaradas e com entropia.",
+        "next_tools": ["remember", "run_sast_scan"],
+    },
+    "run_sast_scan": {
+        "engine_badge": "Python AST + Regras JS/TS",
+        "tier": "real",
+        "prereq": "Diretório ou arquivo fonte.",
+        "input_summary": "`target_path` e limite `max_findings`.",
+        "output_summary": "Vulnerabilidades reais por AST (Command Injection, Pickle/YAML, SQLi, eval/exec, verify=False, XSS).",
+        "next_tools": ["audit_owasp_top10", "remember"],
+    },
+    "audit_owasp_top10": {
+        "engine_badge": "Python AST + Regras Multi-Lang",
+        "tier": "real",
+        "prereq": "Repositório ou arquivo fonte.",
+        "input_summary": "`target_path` e `max_findings`.",
+        "output_summary": "Achados categorizados por OWASP 2021 (A01..A10) com remediação prática.",
+        "next_tools": ["audit_api_security", "remember"],
+    },
+    "audit_api_security": {
+        "engine_badge": "Python AST + Route Patterns",
+        "tier": "real",
+        "prereq": "Código de rotas/handlers de API.",
+        "input_summary": "`target_path` e `max_findings`.",
+        "output_summary": "Falhas OWASP API Top 10 (BOLA/IDOR, Mass Assignment `**payload`, CORS `*`).",
+        "next_tools": ["audit_owasp_top10", "inspect_http_headers"],
+    },
+    "audit_prompt_injection": {
+        "engine_badge": "Scanner LLM01/LLM02/LLM07 (Arquivo ou Texto)",
+        "tier": "real",
+        "prereq": "Informe um caminho de código OU cole diretamente um prompt template.",
+        "input_summary": "`target_path` (caminho de pasta/arquivo OU texto do prompt) e `max_findings`.",
+        "output_summary": "Riscos de Prompt Injection, placeholders sem delimitadores e execução insegura de saída LLM.",
+        "next_tools": ["remember"],
+    },
+    "audit_dockerfile": {
+        "engine_badge": "Parser Multi-Stage CIS Docker",
+        "tier": "real",
+        "prereq": "Caminho para `Dockerfile` ou texto completo colado no campo.",
+        "input_summary": "`dockerfile_path_or_content` (aceita continuações `\\` e múltiplos `FROM`).",
+        "output_summary": "Checagens de USER root, tag `:latest`, HEALTHCHECK, `ADD` remoto, `curl|sh`, `chmod 777` e segredos.",
+        "next_tools": ["audit_iam_policy", "remember"],
+    },
+    "audit_iam_policy": {
+        "engine_badge": "Parser JSON Estrutural IAM",
+        "tier": "real",
+        "prereq": "JSON de política AWS IAM ou caminho do arquivo.",
+        "input_summary": "`policy_json_str` válido.",
+        "output_summary": "Riscos de wildcard (`*/*`, `service:*`) e ações de escalonamento (`iam:PassRole`, `CreatePolicyVersion`).",
+        "next_tools": ["remember"],
+    },
+    "search_username_maigret": {
+        "engine_badge": "Maigret CLI v0.6.6",
+        "tier": "real",
+        "prereq": "Conexão externa à internet; `top_sites` entre 10 e 300.",
+        "input_summary": "`username`, opcional `site` separado por vírgula e `use_tor`.",
+        "output_summary": "Contas públicas confirmadas com URL, tags de interesse e dossiê JSON salvo.",
+        "next_tools": ["get_maigret_stats", "remember"],
+    },
+    "get_maigret_stats": {
+        "engine_badge": "Base Local Maigret",
+        "tier": "real",
+        "prereq": "Nenhum parâmetro obrigatório.",
+        "input_summary": "Execução direta.",
+        "output_summary": "Quantidade total de sites/engines suportados pelo Maigret neste ambiente.",
+        "next_tools": ["search_username_maigret"],
+    },
+    "inspect_http_headers": {
+        "engine_badge": "HTTP Probe + TLS Verificado",
+        "tier": "real",
+        "prereq": "URL acessível pela rede (ou Proxy Pool configurado).",
+        "input_summary": "`url` alvo, `use_tor`, `proxy` opcional e `verify_tls` (padrão True).",
+        "output_summary": "Score de 6 security headers (HSTS, CSP, XFO, XCTO, Referrer, Permissions) e banners expostos.",
+        "next_tools": ["inspect_tls_certificate", "lookup_dns_records"],
+    },
+    "inspect_tls_certificate": {
+        "engine_badge": "Socket SSL/TLS Handshake",
+        "tier": "real",
+        "prereq": "Host acessível na porta TCP especificada (443).",
+        "input_summary": "`hostname` (sem https://) e `port`.",
+        "output_summary": "Emissor, validade (dias restantes), protocolo TLS, cifra negociada e lista de SANs.",
+        "next_tools": ["inspect_http_headers", "lookup_dns_records"],
+    },
+    "lookup_dns_records": {
+        "engine_badge": "Socket DNS + Cloudflare DoH",
+        "tier": "real",
+        "prereq": "Domínio público resolvível.",
+        "input_summary": "`domain` alvo (ex.: `cloudflare.com`).",
+        "output_summary": "IPv4/IPv6, servidores MX, registros TXT, postura SPF e DMARC.",
+        "next_tools": ["inspect_tls_certificate", "inspect_http_headers"],
+    },
+    "configure_stealth_mode": {
+        "engine_badge": "Tor SOCKS5 + Fallback Proxy Pool",
+        "tier": "hybrid",
+        "prereq": "Tor daemon em `:9050` OU Proxy Pool ativo (Tor ausente gera aviso com fallback).",
+        "input_summary": "`enabled`, `proxy_url` e `dns_over_tor`.",
+        "output_summary": "Persistência em `.mcp_memory/stealth_config.json` + checagem TCP real do socket.",
+        "next_tools": ["test_tor_connectivity", "inspect_http_headers"],
+    },
+    "test_tor_connectivity": {
+        "engine_badge": "Socket :9050 + Tor Check API",
+        "tier": "hybrid",
+        "prereq": "Requer daemon `tor` ou proxy SOCKS5 ouvindo na porta informada.",
+        "input_summary": "`proxy_url` e `timeout` em segundos.",
+        "output_summary": "Confirma conectividade TCP, se o exit IP pertence à rede Tor e IP mascarado.",
+        "next_tools": ["configure_stealth_mode"],
+    },
+    "map_mitre_attack": {
+        "engine_badge": "Base ATT&CK Embarcada (20+ Técnicas)",
+        "tier": "real",
+        "prereq": "Palavra-chave, API, vulnerabilidade (`ssrf`, `jwt`, `injection`) ou ID `Txxxx`.",
+        "input_summary": "`query` textual.",
+        "output_summary": "Técnicas ATT&CK ranqueadas por relevância, táticas, plataformas e mitigações.",
+        "next_tools": ["triage_security_incident", "remember"],
+    },
+    "analyze_ioc_indicator": {
+        "engine_badge": "Classificador + Defang + DNS/OSV Passivo",
+        "tier": "real",
+        "prereq": "Qualquer IP, URL, domínio, hash (MD5/SHA1/SHA256), email ou CVE.",
+        "input_summary": "`indicator` bruto.",
+        "output_summary": "Tipo identificado, versão *defanged* segura (`hxxps`, `[.]`), resolução DNS/PTR/OSV passiva e playbook de hunting.",
+        "next_tools": ["inspect_http_headers", "lookup_cve_details", "remember"],
+    },
+    "lookup_cve_details": {
+        "engine_badge": "OSV.dev REST API",
+        "tier": "real",
+        "prereq": "Formato `CVE-AAAA-NNNN` e acesso à internet.",
+        "input_summary": "`cve_id` oficial.",
+        "output_summary": "Resumo técnico, datas de publicação, pacotes/ecossistemas afetados e referências.",
+        "next_tools": ["audit_dependencies", "remember"],
+    },
+    "triage_security_incident": {
+        "engine_badge": "Extrator IOC + MITRE + NIST 800-61r2",
+        "tier": "real",
+        "prereq": "Descrição do incidente e ao menos 1 ativo afetado.",
+        "input_summary": "`incident_description`, `affected_assets` e flag `data_exfiltration_suspected`.",
+        "output_summary": "Severidade P1–P4 + SLA, IOCs extraídos automaticamente, TTPs MITRE e plano de contenção.",
+        "next_tools": ["generate_incident_comms", "remember"],
+    },
+    "generate_incident_comms": {
+        "engine_badge": "Gerador Contextual + Memória SQLite",
+        "tier": "real",
+        "prereq": "ID do incidente e resumo.",
+        "input_summary": "`incident_id`, `incident_summary`, `current_status` e `audience` (`executive`/`technical`/`customer`).",
+        "output_summary": "Comunicado Markdown enriquecido com IOCs extraídos e achados recentes da memória SQLite.",
+        "next_tools": ["export_investigation_report"],
+    },
+    "run_checkout_stress_test": {
+        "engine_badge": "Motor HTTP Multithread Python + Travas PRD",
+        "tier": "real",
+        "prereq": "Host staging (ou produção em modo somente-leitura) + SKUs válidos.",
+        "input_summary": "`base_url`, `currency_prefix`, `sku_ids`, `profile` e `scenario_mode` (`live_execute` dispara HTTP real).",
+        "output_summary": "Telemetria ao vivo, latências avg/p95/p99, taxa 2xx/422/5xx e travas contra pedidos reais.",
+        "next_tools": ["preflight_checkout_readiness", "generate_k6_checkout_kit"],
+    },
+    "generate_k6_checkout_kit": {
+        "engine_badge": "Gerador k6 + Kubernetes/ArgoCD",
+        "tier": "real",
+        "prereq": "Opcional `output_dir` para salvar arquivos em disco.",
+        "input_summary": "`default_profile`, `default_base_url`, `default_currency_prefix`, `hold_seconds`.",
+        "output_summary": "Artefatos completos `checkout.js`, `k8s/job.yaml` e `kustomization.yaml` prontos para GitOps.",
+        "next_tools": ["preflight_checkout_readiness"],
+    },
+    "preflight_checkout_readiness": {
+        "engine_badge": "Checklist Bloqueante + Probe HTTP Opcional",
+        "tier": "real",
+        "prereq": "Preencha flags de ambiente e opcionalmente `probe_base_url` para checar conectividade ao vivo.",
+        "input_summary": "Flags de estoque/Kong/Cloudflare/MySQL + `probe_base_url` opcional.",
+        "output_summary": "Veredito APROVADO/BLOQUEADO, lista de blockers críticos e resultado do probe HTTP se informado.",
+        "next_tools": ["run_checkout_stress_test"],
+    },
+    "remember": {
+        "engine_badge": "SQLite unified_memory.db",
+        "tier": "real",
+        "prereq": "Título e conteúdo da descoberta.",
+        "input_summary": "`title`, `content`, `category` (`finding`/`ioc`/`note`), `tags`, `skill`.",
+        "output_summary": "Registro persistido no banco SQLite da investigação.",
+        "next_tools": ["recall", "export_investigation_report"],
+    },
+    "recall": {
+        "engine_badge": "Consulta SQLite",
+        "tier": "real",
+        "prereq": "Nenhum campo obrigatório (vazio retorna os últimos registros).",
+        "input_summary": "Filtros opcionais: `query`, `skill`, `tag`, `category`, `limit`.",
+        "output_summary": "Lista de achados e IOCs salvos na memória persistente.",
+        "next_tools": ["export_investigation_report"],
+    },
+    "get_timeline": {
+        "engine_badge": "Audit Log SQLite",
+        "tier": "real",
+        "prereq": "Nenhum campo obrigatório.",
+        "input_summary": "Filtro opcional por `skill` e `limit`.",
+        "output_summary": "Linha do tempo cronológica com status e duração em ms das execuções.",
+        "next_tools": ["export_investigation_report"],
+    },
+    "export_investigation_report": {
+        "engine_badge": "Compilador Dossiê Markdown",
+        "tier": "real",
+        "prereq": "Nenhum campo obrigatório.",
+        "input_summary": "Filtro opcional por `skill`.",
+        "output_summary": "Documento Markdown consolidando sessão, achados e timeline completa.",
+        "next_tools": ["recall"],
+    },
+    "clear_memory": {
+        "engine_badge": "SQLite Maintenance",
+        "tier": "real",
+        "prereq": "Ação destrutiva — exige `confirm=True` para apagar registros.",
+        "input_summary": "`confirm` booleano (`False` retorna aviso seguro sem apagar).",
+        "output_summary": "Confirmação de limpeza ou bloqueio preventivo se `confirm=False`.",
+        "next_tools": ["list_skills"],
+    },
+    "list_skills": {
+        "engine_badge": "Catálogo Interno MCP",
+        "tier": "real",
+        "prereq": "Nenhum parâmetro.",
+        "input_summary": "Execução direta.",
+        "output_summary": "Lista completa de skills e ferramentas registradas no servidor.",
+        "next_tools": ["rea_doctor", "artex_status"],
+    },
+    "artex_status": {
+        "engine_badge": "Supervisor PG16 + ARTEX + Proxy",
+        "tier": "real",
+        "prereq": "Nenhum parâmetro.",
+        "input_summary": "Execução direta.",
+        "output_summary": "Status das portas `:5433` (PG16), `:9400` (Web UI), `:8788` (MITM) e modelos Antigravity.",
+        "next_tools": ["artex_control", "artex_call_tool"],
+    },
+    "artex_control": {
+        "engine_badge": "Process Manager ARTEX-CC",
+        "tier": "real",
+        "prereq": "Instalação local do ARTEX-CC presente em `~/.local/bin/artex-cc`.",
+        "input_summary": "`action`: `start`, `stop` ou `restart`.",
+        "output_summary": "Estado atualizado dos serviços locais do ARTEX-CC.",
+        "next_tools": ["artex_status", "artex_call_tool"],
+    },
+    "artex_call_tool": {
+        "engine_badge": "Bridge stdio artex-cc-mcp (69 Tools)",
+        "tier": "real",
+        "prereq": "PostgreSQL ARTEX ativo (ou `artex_control start`).",
+        "input_summary": "`tool_name` (ex.: `graph_overview`, `list_findings`, `insert_assets`) e `arguments` JSON.",
+        "output_summary": "Resposta direta do grafo/tráfego do ARTEX-CC.",
+        "next_tools": ["artex_status", "remember"],
+    },
 }
 
 
@@ -602,6 +1032,7 @@ TOOL_DESCRIPTIONS_PT = {
             "url": "URL web ou domínio alvo para inspeção (ex: 'https://exemplo.com').",
             "use_tor": "Forçar roteamento pelo nó Tor SOCKS5 mesmo com stealth global inativo.",
             "proxy": "URL customizada de proxy alternativo (ex: 'socks5://127.0.0.1:9050').",
+            "verify_tls": "Validar cadeia de certificados SSL/TLS (recomendado: True).",
         },
     },
     "inspect_tls_certificate": {
@@ -792,6 +1223,14 @@ TOOL_DESCRIPTIONS_PT = {
             "title": "Título opcional da notificação da amostra.",
         },
     },
+    "export_reconstructed_binary_copy": {
+        "short": "Cria pasta em ~/Documentos/<Nome> com cópia pronta, APK universal e código reconstruído.",
+        "full": "Reconstrói uma cópia organizada do binário (ou mescla 3-6 splits XAPK em APK universal), gera stubs Kotlin/C++/Assembly e cria COMO_FUNCIONA_E_ARQUITETURA.md em ~/Documentos.",
+        "params": {
+            "file_path": "Caminho do arquivo binário ou pasta com splits XAPK.",
+            "open_folder": "Se deve abrir automaticamente a pasta gerada em ~/Documentos (padrão: True).",
+        },
+    },
     "open_binary": {
         "short": "Carrega e inicializa um executável binário (PE/ELF) para engenharia reversa.",
         "full": "Abre e prepara um arquivo executável para análise estática e triage com o toolkit REA, detectando arquitetura, formato e seções.",
@@ -942,6 +1381,7 @@ TOOL_DESCRIPTIONS_PT = {
             "cloudflare_and_wazuh_allowlisted": "Marque se o IP estiver em allowlist na Cloudflare (managed/BIC) e Wazuh-Block-IP.",
             "mysql_maintenance_and_backup_clear": "Marque se fora da janela SAT 05:00 UTC (02:00 BRT) e após backup das 04:00 UTC.",
             "cleanup_script_ready": "Marque se o script de limpeza revisado pelo time de app/DBA estiver pronto.",
+            "probe_base_url": "URL opcional para executar probe HTTP GET ao vivo e medir latência inicial.",
         },
     },
     "list_skills": {
@@ -981,13 +1421,38 @@ async def index_endpoint(request: Request):
 
 
 async def info_endpoint(request: Request):
-    """Return platform metadata and server health."""
+    """Return platform metadata, tool count, and real environment dependency health."""
+    import shutil
+    import socket
+
     tools = await server.list_tools()
     timeline = _get_timeline(limit=1)
     stealth_cfg = load_stealth_config()
+
+    def _port_open(port: int) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                return True
+        except OSError:
+            return False
+
+    gh_status = _check_ghidra_status()
+    env_health = {
+        "capstone": True,
+        "maigret": True,
+        "pefile_elftools": True,
+        "tor_running": _port_open(9050),
+        "tor_binary": bool(shutil.which("tor")),
+        "ghidra_installed": bool(gh_status.get("ghidra_installed") and gh_status.get("java_installed")),
+        "ghidra_detail": gh_status,
+        "k6_installed": bool(shutil.which("k6")),
+        "artex_web": _port_open(9400),
+        "artex_pg": _port_open(5433),
+    }
+
     return JSONResponse({
         "platform": "Unified Cybersecurity MCP Hub",
-        "version": "3.1.0",
+        "version": "3.2.0",
         "status": "online",
         "total_tools": len(tools),
         "total_skills": len(SKILL_CATALOG) - 1,  # minus general
@@ -996,6 +1461,7 @@ async def info_endpoint(request: Request):
         "last_activity": timeline[0]["timestamp"] if timeline else None,
         "stealth_mode": stealth_cfg.get("enabled", False),
         "stealth_config": stealth_cfg,
+        "env_health": env_health,
     })
 
 
@@ -1021,10 +1487,111 @@ async def skills_endpoint(request: Request):
     })
 
 
+WORKBENCH_UTILITY_TOOLS = {
+    "get_maigret_stats",
+    "list_skills",
+    "clear_memory",
+    "artex_status",
+    "artex_control",
+    "configure_stealth_mode",
+    "test_tor_connectivity",
+    "rea_doctor",
+    "get_timeline",
+    "export_investigation_report",
+    # Fragmented REA steps already unified inside REA Studio 8-Stage Conveyor
+    "open_binary",
+    "binary_overview",
+    "list_procedures",
+    "read_function_instructions",
+    "get_call_graph",
+    "procedure_pseudo_code",
+    "find_xrefs_to_name",
+    "detect_framework",
+    "inspect_electron_asar",
+    "inspect_dotnet",
+    "inspect_apk_xapk",
+    "dispatch_rea_to_gemini",
+    "run_rea_pipeline",
+    "export_reconstructed_binary_copy",
+    "search_strings",
+}
+
+COMPOSITE_SUITE_DEFS = [
+    {
+        "name": "suite_codebase_audit",
+        "skill": "security_audit",
+        "skill_name": "Auditorias Unificadas (1 Clique)",
+        "skill_icon": "🚀",
+        "skill_color": "#10b981",
+        "short_description": "Auditoria completa de repositório: SAST (AST) + Segredos (Entropia) + OWASP + API + Dependências OSV.",
+        "description": "Executa em um único fluxo os 5 motores de auditoria de código e pacotes (run_sast_scan, scan_secrets, audit_owasp_top10, audit_api_security e audit_dependencies), consolidando pontuação de risco e achados acionáveis.",
+        "param_descriptions": {
+            "target_path": "Diretório raiz do projeto ou pasta de código (ex: '.' ou 'src').",
+            "max_findings_per_scanner": "Limite de achados por motor (padrão: 25).",
+            "include_dependencies": "Também auditar pyproject.toml/requirements.txt/package.json via OSV.dev (padrão: True).",
+        },
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "title": "target_path", "default": "."},
+                "max_findings_per_scanner": {"type": "integer", "title": "max_findings_per_scanner", "default": 25},
+                "include_dependencies": {"type": "boolean", "title": "include_dependencies", "default": True},
+            },
+            "required": ["target_path"],
+        },
+        "example_payload": {"target_path": ".", "max_findings_per_scanner": 25, "include_dependencies": True},
+        "scenario_presets": [],
+        "workbench_tier": "primary",
+        "is_composite_suite": True,
+        "io_guide": {
+            "engine_badge": "Suíte 5-em-1 (AST + Entropia + OSV)",
+            "tier": "real",
+            "prereq": "Caminho do repositório ou pasta de código acessível.",
+            "input_summary": "`target_path` (ex.: `.` ou `src`) e opção de checar CVEs em dependências.",
+            "output_summary": "Score consolidado, contagem por motor (SAST/Secrets/OWASP/API/CVEs) e lista unificada de falhas.",
+            "next_tools": ["lookup_cve_details", "remember"],
+        },
+    },
+    {
+        "name": "suite_domain_surface_audit",
+        "skill": "osint_recon",
+        "skill_name": "Auditorias Unificadas (1 Clique)",
+        "skill_icon": "🌐",
+        "skill_color": "#38bdf8",
+        "short_description": "Auditoria completa de superfície web: DNS/SPF/DMARC + Certificado SSL/TLS + Cabeçalhos HTTP.",
+        "description": "Combina lookup_dns_records, inspect_tls_certificate e inspect_http_headers sobre um domínio ou URL em uma única execução, entregando postura externa consolidada.",
+        "param_descriptions": {
+            "target_domain_or_url": "Domínio ou URL completa do alvo (ex: 'cloudflare.com' ou 'https://exemplo.com').",
+            "use_tor": "Rotear checagem HTTP pelo proxy Tor/Stealth se ativo (padrão: False).",
+        },
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "target_domain_or_url": {"type": "string", "title": "target_domain_or_url", "default": "https://cloudflare.com"},
+                "use_tor": {"type": "boolean", "title": "use_tor", "default": False},
+            },
+            "required": ["target_domain_or_url"],
+        },
+        "example_payload": {"target_domain_or_url": "https://cloudflare.com", "use_tor": False},
+        "scenario_presets": [],
+        "workbench_tier": "primary",
+        "is_composite_suite": True,
+        "io_guide": {
+            "engine_badge": "Suíte 3-em-1 (DNS + TLS + HTTP)",
+            "tier": "real",
+            "prereq": "Domínio acessível externamente.",
+            "input_summary": "`target_domain_or_url` (ex.: `https://exemplo.com` ou `exemplo.com`).",
+            "output_summary": "IPs/MX, SPF/DMARC, validade/cifra TLS e pontuação de security headers HTTP.",
+            "next_tools": ["artex_call_tool", "remember"],
+        },
+    },
+]
+
+
 async def tools_endpoint(request: Request):
-    """Return full catalog of tools with their JSON Schema parameters."""
+    """Return full catalog of tools with their JSON Schema parameters and composite suites."""
     tools = await server.list_tools()
-    tool_list = []
+    tool_list = list(COMPOSITE_SUITE_DEFS)
 
     for t in tools:
         skill_id = TOOL_SKILL_MAP.get(t.name, "general")
@@ -1047,19 +1614,432 @@ async def tools_endpoint(request: Request):
             "skill_color": skill_info["color"],
             "example_payload": TOOL_EXAMPLES.get(t.name, {}),
             "scenario_presets": TOOL_SCENARIO_PRESETS.get(t.name, []),
+            "workbench_tier": "utility" if t.name in WORKBENCH_UTILITY_TOOLS else "primary",
+            "is_composite_suite": False,
+            "io_guide": TOOL_IO_GUIDES.get(t.name, {
+                "engine_badge": "MCP Engine",
+                "tier": "real",
+                "prereq": "",
+                "input_summary": "Informe os parâmetros listados no schema.",
+                "output_summary": "JSON estruturado retornado pelo servidor MCP.",
+                "next_tools": [],
+            }),
         })
 
-    # Sort tools: stress_test first, then alphabetical by skill
-    tool_list.sort(key=lambda x: (0 if x["skill"] == "stress_test" else 1, x["skill"], x["name"]))
+    # Sort tools: Composite suites first, then primary stress/security/osint/intel, utilities after
+    tool_list.sort(key=lambda x: (
+        0 if x.get("is_composite_suite") else (1 if x.get("workbench_tier") == "primary" else 2),
+        0 if x["skill"] == "stress_test" else 1,
+        x["skill"],
+        x["name"],
+    ))
 
     return JSONResponse({
         "total": len(tool_list),
+        "primary_count": sum(1 for x in tool_list if x.get("workbench_tier") == "primary"),
         "tools": tool_list,
     })
 
 
+def _run_composite_suite_sync(
+    tool_name: str,
+    arguments: dict[str, Any],
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    """Run multi-tool purpose-built suites in parallel with real-time verbose step callbacks."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def emit(msg: str) -> None:
+        if callable(progress_cb):
+            progress_cb(msg)
+
+    if tool_name == "suite_codebase_audit":
+        from ..skills.security_audit.sast import run_sast_scan as _sast
+        from ..skills.security_audit.secrets import scan_secrets as _secrets
+        from ..skills.security_audit.dependencies import audit_dependencies as _deps
+        from ..skills.appsec.owasp import audit_owasp_top10 as _owasp, audit_api_security as _api
+
+        target = str(arguments.get("target_path") or ".").strip()
+        limit = int(arguments.get("max_findings_per_scanner") or 25)
+        include_deps = bool(arguments.get("include_dependencies", True))
+
+        emit(f"🔍 Iniciando 5 motores em paralelo sobre `{target}`...")
+        emit("▶ [1/5] Motor AST Python & JS/TS (`run_sast_scan`)...")
+        emit("▶ [2/5] Scanner de Segredos + Entropia de Shannon (`scan_secrets`)...")
+        emit("▶ [3/5] Auditoria OWASP Top 10 (`audit_owasp_top10`)...")
+        emit("▶ [4/5] Auditoria OWASP API Security (`audit_api_security`)...")
+        if include_deps:
+            emit("▶ [5/5] Verificação de CVEs na API OSV.dev (`audit_dependencies`)...")
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            f_sast = pool.submit(_sast, target_path=target, max_findings=limit)
+            f_sec = pool.submit(_secrets, target_path=target, max_findings=limit)
+            f_owasp = pool.submit(_owasp, target_path=target, max_findings=limit)
+            f_api = pool.submit(_api, target_path=target, max_findings=limit)
+            f_deps = pool.submit(_deps, target_path=target) if include_deps else None
+
+            sast_r = f_sast.result()
+            emit(f"✅ SAST AST concluído: {len(sast_r.get('findings', []))} achado(s) em {sast_r.get('source_files_scanned', 0)} arquivo(s).")
+            sec_r = f_sec.result()
+            emit(f"✅ Secrets Scanner concluído: {len(sec_r.get('findings', []))} segredo(s) em {sec_r.get('files_scanned', 0)} arquivo(s).")
+            owasp_r = f_owasp.result()
+            emit(f"✅ OWASP Top 10 concluído: {len(owasp_r.get('findings', []))} risco(s).")
+            api_r = f_api.result()
+            emit(f"✅ API Security concluído: {len(api_r.get('findings', []))} risco(s).")
+            deps_r = f_deps.result() if f_deps else {"packages_checked": 0, "vulnerable_packages_found": 0, "vulnerabilities": []}
+            if include_deps:
+                emit(f"✅ Dependências OSV.dev: {deps_r.get('packages_checked', 0)} pacote(s) checado(s), {deps_r.get('vulnerable_packages_found', 0)} vulnerável(is).")
+
+        merged_findings: list[dict[str, Any]] = []
+        for tag, lst in (
+            ("SAST", sast_r.get("findings", [])),
+            ("SECRETS", sec_r.get("findings", [])),
+            ("OWASP", owasp_r.get("findings", [])),
+            ("API", api_r.get("findings", [])),
+        ):
+            for item in lst:
+                merged_findings.append({"scanner": tag, **item})
+
+        cve_pkgs = deps_r.get("vulnerable_packages_found", 0) or 0
+        total_issues = len(merged_findings) + cve_pkgs
+
+        # Clear severity-weighted deduction rubric from 100 base points
+        sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+        for f in merged_findings:
+            sv = str(f.get("severity") or f.get("risk") or "MEDIUM").upper()
+            if "CRIT" in sv:
+                sev_counts["CRITICAL"] += 1
+            elif "HIGH" in sv or "ALTA" in sv:
+                sev_counts["HIGH"] += 1
+            elif "LOW" in sv or "BAIXA" in sv or "INFO" in sv:
+                sev_counts["LOW"] += 1
+            else:
+                sev_counts["MEDIUM"] += 1
+
+        ded_crit = sev_counts["CRITICAL"] * 18
+        ded_high = sev_counts["HIGH"] * 10
+        ded_med = sev_counts["MEDIUM"] * 4
+        ded_low = sev_counts["LOW"] * 1
+        ded_cve = cve_pkgs * 12
+        total_deduction = min(100, ded_crit + ded_high + ded_med + ded_low + ded_cve)
+        score = max(0, 100 - total_deduction)
+        grade = "A" if score >= 85 else ("B" if score >= 70 else ("C" if score >= 50 else "D"))
+
+        code_breakdown = [
+            {
+                "pillar": "Modelo de Pontuação (Base Inicial: 100 pts − Deduções por Severidade)",
+                "earned_points": score,
+                "max_points": 100,
+                "status": "ok" if score >= 80 else ("partial" if score >= 50 else "fail"),
+                "items": [
+                    {
+                        "criterion": "Achados Críticos (SAST / Segredos / OWASP / API)",
+                        "earned": -ded_crit,
+                        "max": 0,
+                        "status": "ok" if sev_counts["CRITICAL"] == 0 else "fail",
+                        "reason": f"{sev_counts['CRITICAL']} ocorrência(s) × -18 pts = -{ded_crit} pts",
+                    },
+                    {
+                        "criterion": "Achados de Alta Severidade",
+                        "earned": -ded_high,
+                        "max": 0,
+                        "status": "ok" if sev_counts["HIGH"] == 0 else "fail",
+                        "reason": f"{sev_counts['HIGH']} ocorrência(s) × -10 pts = -{ded_high} pts",
+                    },
+                    {
+                        "criterion": "Achados de Média Severidade",
+                        "earned": -ded_med,
+                        "max": 0,
+                        "status": "ok" if sev_counts["MEDIUM"] == 0 else "partial",
+                        "reason": f"{sev_counts['MEDIUM']} ocorrência(s) × -4 pts = -{ded_med} pts",
+                    },
+                    {
+                        "criterion": "Achados de Baixa Severidade",
+                        "earned": -ded_low,
+                        "max": 0,
+                        "status": "ok" if sev_counts["LOW"] == 0 else "partial",
+                        "reason": f"{sev_counts['LOW']} ocorrência(s) × -1 pt = -{ded_low} pts",
+                    },
+                    {
+                        "criterion": "Pacotes com CVEs Conhecidos (OSV.dev)",
+                        "earned": -ded_cve,
+                        "max": 0,
+                        "status": "ok" if cve_pkgs == 0 else "fail",
+                        "reason": f"{cve_pkgs} pacote(s) vulnerável(is) × -12 pts = -{ded_cve} pts",
+                    },
+                ],
+            }
+        ]
+        why_code_score = (
+            f"Partindo de 100 pontos, o repositório perdeu {total_deduction} pt(s) "
+            f"({sev_counts['CRITICAL']} crítico[s], {sev_counts['HIGH']} alto[s], {sev_counts['MEDIUM']} médio[s], "
+            f"{sev_counts['LOW']} baixo[s] e {cve_pkgs} pacote[s] com CVE), resultando em {score}/100 (Conceito {grade})."
+        )
+
+        emit(f"📊 Relatório unificado pronto — Score de Postura: {score}/100 (Conceito {grade}, {total_issues} itens).")
+        return {
+            "suite": "Auditoria Completa de Código & Dependências (5 em 1)",
+            "target": sast_r.get("target", target),
+            "posture_score": score,
+            "security_score": score,
+            "grade": grade,
+            "why_this_score": why_code_score,
+            "score_breakdown": code_breakdown,
+            "summary_counts": {
+                "sast_findings": len(sast_r.get("findings", [])),
+                "secrets_findings": len(sec_r.get("findings", [])),
+                "owasp_findings": len(owasp_r.get("findings", [])),
+                "api_findings": len(api_r.get("findings", [])),
+                "dependencies_checked": deps_r.get("packages_checked", 0),
+                "vulnerable_packages": cve_pkgs,
+                "total_issues": total_issues,
+            },
+            "findings": merged_findings[:60],
+            "vulnerable_dependencies": deps_r.get("vulnerabilities", []),
+        }
+
+    if tool_name == "suite_domain_surface_audit":
+        from ..skills.osint_recon.surface import (
+            SECURITY_HEADERS_SPEC,
+            inspect_http_headers as _headers,
+            inspect_tls_certificate as _tls,
+            lookup_dns_records as _dns,
+        )
+
+        raw = str(arguments.get("target_domain_or_url") or "").strip()
+        if not raw:
+            return {"error": "Informe target_domain_or_url (ex: 'cloudflare.com' ou 'https://exemplo.com')."}
+        use_tor = bool(arguments.get("use_tor", False))
+        url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
+        host = raw.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+
+        emit(f"🌐 Iniciando 3 sondas paralelas para `{host}`...")
+        emit(f"▶ [1/3] Consultando DNS + SPF/DMARC via DoH (`{host}`)...")
+        emit(f"▶ [2/3] Abrindo handshake SSL/TLS na porta 443 (`{host}`)...")
+        emit(f"▶ [3/3] Coletando Security Headers HTTP GET (`{url}`)...")
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_dns = pool.submit(_dns, host)
+            f_tls = pool.submit(_tls, host, 443)
+            f_hdr = pool.submit(_headers, url, use_tor=use_tor)
+
+            dns_r = f_dns.result()
+            emit(f"✅ DNS resolvido: {len(dns_r.get('ipv4_addresses', []))} IPv4, {len(dns_r.get('mail_exchangers_mx', []))} MX.")
+            tls_r = f_tls.result()
+            emit(f"✅ TLS verificado: {tls_r.get('tls_version') or tls_r.get('error', 'OK')}.")
+            hdr_r = f_hdr.result()
+            emit(f"✅ HTTP Headers verificados: status {hdr_r.get('status_code', hdr_r.get('error', '?'))} (score headers: {hdr_r.get('security_score_percentage', 0)}/100).")
+
+        # =====================================================================
+        # TRANSPARENT 100-POINT WEB SURFACE RUBRIC (35 TLS + 45 HTTP + 20 DNS)
+        # =====================================================================
+        lost_reasons: list[str] = []
+
+        # --- Pillar 1: HTTPS / TLS Certificate & Cipher (Max 35 pts) ---
+        tls_items: list[dict[str, Any]] = []
+        tls_points = 0
+        tls_has_err = not isinstance(tls_r, dict) or "error" in tls_r
+        if tls_has_err:
+            err_detail = tls_r.get("error", "Falha TLS") if isinstance(tls_r, dict) else "Falha TLS"
+            tls_items.append({
+                "criterion": "Certificado SSL/TLS Confiável & Ativo",
+                "earned": 0, "max": 35, "status": "fail",
+                "reason": f"Falha na conexão HTTPS: {err_detail}",
+            })
+            lost_reasons.append("HTTPS/TLS indisponível ou inválido (-35 pts)")
+        else:
+            days_left = tls_r.get("days_until_expiration")
+            is_exp = bool(tls_r.get("is_expired", False))
+            if is_exp:
+                cert_pts, cert_st = 0, "fail"
+                cert_msg = f"Certificado EXPIRADO ({tls_r.get('expires_on', '')})"
+                lost_reasons.append("Certificado SSL expirado (-20 pts)")
+            elif days_left is not None and days_left < 30:
+                cert_pts, cert_st = 12, "partial"
+                cert_msg = f"Válido ({tls_r.get('issuer', '')}), mas expira em {days_left} dias (renovar em breve)"
+                lost_reasons.append(f"Certificado perto de expirar ({days_left}d) (-8 pts)")
+            else:
+                cert_pts, cert_st = 20, "ok"
+                cert_msg = f"Válido por {days_left if days_left is not None else '?'} dias (Emissor: {tls_r.get('issuer', 'CA Confiável')})"
+            tls_points += cert_pts
+            tls_items.append({"criterion": "Validade & Cadeia do Certificado SSL", "earned": cert_pts, "max": 20, "status": cert_st, "reason": cert_msg})
+
+            proto = str(tls_r.get("tls_version") or "")
+            if proto == "TLSv1.3":
+                p_pts, p_st, p_msg = 10, "ok", "TLSv1.3 ativo (protocolo mais moderno e seguro)"
+            elif proto == "TLSv1.2":
+                p_pts, p_st, p_msg = 7, "partial", "TLSv1.2 ativo (seguro, mas habilitar TLSv1.3 soma +3 pts)"
+                lost_reasons.append("Usa TLSv1.2 em vez de TLSv1.3 (-3 pts)")
+            else:
+                p_pts, p_st, p_msg = 0, "fail", f"Protocolo legado ou desconhecido ({proto or 'N/A'})"
+                lost_reasons.append(f"Protocolo TLS obsoleto ({proto}) (-10 pts)")
+            tls_points += p_pts
+            tls_items.append({"criterion": "Versão do Protocolo TLS", "earned": p_pts, "max": 10, "status": p_st, "reason": p_msg})
+
+            bits = int(tls_r.get("cipher_bits") or 0)
+            cipher_name = tls_r.get("cipher_suite", "Desconhecida")
+            if bits >= 128:
+                c_pts, c_st, c_msg = 5, "ok", f"Cifra forte {cipher_name} ({bits} bits)"
+            else:
+                c_pts, c_st, c_msg = 0, "fail", f"Cifra fraca ou não identificada ({cipher_name})"
+                lost_reasons.append("Cifra TLS < 128 bits (-5 pts)")
+            tls_points += c_pts
+            tls_items.append({"criterion": "Força Criptográfica da Cifra", "earned": c_pts, "max": 5, "status": c_st, "reason": c_msg})
+
+        # --- Pillar 2: OWASP HTTP Security Headers (Max 45 pts) ---
+        hdr_items: list[dict[str, Any]] = []
+        hdr_points = 0
+        if not isinstance(hdr_r, dict) or "error" in hdr_r:
+            hdr_err = hdr_r.get("error", "Sem resposta HTTP") if isinstance(hdr_r, dict) else "Erro HTTP"
+            hdr_items.append({
+                "criterion": "Coleta de Cabeçalhos HTTP",
+                "earned": 0, "max": 45, "status": "fail",
+                "reason": f"Não foi possível ler cabeçalhos HTTP: {hdr_err}",
+            })
+            lost_reasons.append("Cabeçalhos HTTP inacessíveis (-45 pts)")
+        else:
+            present_map = hdr_r.get("present_security_headers", {})
+            for h_key, spec in SECURITY_HEADERS_SPEC.items():
+                sp = spec["suite_points"]
+                if h_key in present_map:
+                    hdr_points += sp
+                    val_preview = str(present_map[h_key].get("value", ""))[:65]
+                    hdr_items.append({
+                        "criterion": spec["label"],
+                        "earned": sp, "max": sp, "status": "ok",
+                        "reason": f"Presente ({val_preview})",
+                    })
+                else:
+                    hdr_items.append({
+                        "criterion": spec["label"],
+                        "earned": 0, "max": sp, "status": "fail",
+                        "reason": f"Ausente — {spec['purpose']}",
+                    })
+                    lost_reasons.append(f"Falta {spec['label']} (-{sp} pts)")
+
+        # --- Pillar 3: DNS & Email Anti-Spoofing Posture (Max 20 pts) ---
+        dns_items: list[dict[str, Any]] = []
+        dns_points = 0
+        ipv4s = dns_r.get("ipv4_addresses", []) if isinstance(dns_r, dict) else []
+        ipv6s = dns_r.get("ipv6_addresses", []) if isinstance(dns_r, dict) else []
+        if ipv4s or ipv6s:
+            dns_points += 5
+            dns_items.append({
+                "criterion": "Resolução DNS Pública (A / AAAA)",
+                "earned": 5, "max": 5, "status": "ok",
+                "reason": f"{len(ipv4s)} IPv4 e {len(ipv6s)} IPv6 resolvidos ({', '.join(ipv4s[:3])})",
+            })
+        else:
+            dns_items.append({
+                "criterion": "Resolução DNS Pública (A / AAAA)",
+                "earned": 0, "max": 5, "status": "fail",
+                "reason": "Nenhum endereço IP resolvido para o host",
+            })
+            lost_reasons.append("Falha na resolução DNS (-5 pts)")
+
+        em = dns_r.get("email_security_posture", {}) if isinstance(dns_r, dict) else {}
+        is_sub = bool(dns_r.get("is_subdomain")) if isinstance(dns_r, dict) else False
+        has_mx = bool(dns_r.get("receives_email_mx")) if isinstance(dns_r, dict) else False
+        spf_rec = str(em.get("spf_record") or "")
+
+        if em.get("has_spf"):
+            if "-all" in spf_rec:
+                spf_pts, spf_st = 7, "ok"
+            elif "~all" in spf_rec:
+                spf_pts, spf_st = 6, "ok"
+                lost_reasons.append("SPF usa ~all Softfail em vez de -all Hardfail (-1 pt)")
+            else:
+                spf_pts, spf_st = 2, "partial"
+                lost_reasons.append("SPF permissivo sem -all/~all (-5 pts)")
+            spf_reason = f"{em.get('spf_assessment', '')} ({spf_rec[:60]})"
+        elif is_sub and not has_mx:
+            spf_pts, spf_st = 5, "partial"
+            spf_reason = "Subdomínio Web sem servidor de e-mail (0 MX): risco reduzido. Publique TXT 'v=spf1 -all' para somar +2 pts."
+            lost_reasons.append("Subdomínio sem TXT null-SPF 'v=spf1 -all' explícito (-2 pts)")
+        else:
+            spf_pts, spf_st = 0, "fail"
+            spf_reason = "Sem registro SPF — qualquer servidor externo pode tentar enviar e-mails falsificando este domínio."
+            lost_reasons.append("Ausência de registro SPF no domínio (-7 pts)")
+        dns_points += spf_pts
+        dns_items.append({"criterion": "Política Anti-Spoofing SPF (TXT)", "earned": spf_pts, "max": 7, "status": spf_st, "reason": spf_reason})
+
+        dmarc_mode = str(em.get("dmarc_policy_mode") or "missing").lower()
+        inh = em.get("dmarc_inherited_from")
+        inh_note = f" (herdado do domínio raiz {inh} via RFC 7489)" if inh else ""
+        if em.get("has_dmarc"):
+            if dmarc_mode in ("reject", "quarantine"):
+                dm_pts, dm_st = 8, "ok"
+                dm_reason = f"Proteção ativa p={dmarc_mode.upper()}{inh_note}"
+            else:
+                dm_pts, dm_st = 5, "partial"
+                dm_reason = f"DMARC presente em modo monitoramento (p={dmarc_mode.upper()}){inh_note}; mude para quarantine/reject para +3 pts"
+                lost_reasons.append(f"DMARC em modo p={dmarc_mode} sem bloqueio ativo (-3 pts)")
+        else:
+            dm_pts, dm_st = 0, "fail"
+            dm_reason = "Sem política DMARC no host nem no domínio raiz organizacional."
+            lost_reasons.append("Ausência de política DMARC (-8 pts)")
+        dns_points += dm_pts
+        dns_items.append({"criterion": "Política Anti-Spoofing DMARC", "earned": dm_pts, "max": 8, "status": dm_st, "reason": dm_reason})
+
+        surface_score = max(0, min(100, tls_points + hdr_points + dns_points))
+        grade = "A" if surface_score >= 85 else ("B" if surface_score >= 70 else ("C" if surface_score >= 50 else "D"))
+
+        score_breakdown = [
+            {
+                "pillar": "1. Criptografia & Certificado HTTPS/TLS",
+                "earned_points": tls_points,
+                "max_points": 35,
+                "status": "ok" if tls_points >= 32 else ("partial" if tls_points >= 20 else "fail"),
+                "items": tls_items,
+            },
+            {
+                "pillar": "2. Cabeçalhos de Proteção HTTP (OWASP Secure Headers)",
+                "earned_points": hdr_points,
+                "max_points": 45,
+                "status": "ok" if hdr_points >= 36 else ("partial" if hdr_points >= 20 else "fail"),
+                "items": hdr_items,
+            },
+            {
+                "pillar": "3. DNS & Proteção Anti-Spoofing de E-mail (SPF / DMARC)",
+                "earned_points": dns_points,
+                "max_points": 20,
+                "status": "ok" if dns_points >= 17 else ("partial" if dns_points >= 10 else "fail"),
+                "items": dns_items,
+            },
+        ]
+
+        if lost_reasons:
+            why_this_score = (
+                f"Nota {surface_score}/100 (Conceito {grade}): "
+                f"HTTPS/TLS somou {tls_points}/35 pts, Cabeçalhos HTTP somaram {hdr_points}/45 pts e DNS/E-mail somou {dns_points}/20 pts. "
+                f"Onde perdeu pontos ({100 - surface_score} pts): " + "; ".join(lost_reasons) + "."
+            )
+        else:
+            why_this_score = (
+                f"Nota máxima {surface_score}/100 (Conceito A): todos os critérios de TLS (35/35), "
+                f"Cabeçalhos HTTP OWASP (45/45) e DNS/SPF/DMARC (20/20) foram atendidos!"
+            )
+
+        emit(f"📊 Auditoria concluída — Nota {surface_score}/100 (Conceito {grade}): TLS {tls_points}/35 + HTTP {hdr_points}/45 + DNS {dns_points}/20.")
+
+        return {
+            "suite": "Auditoria Completa de Superfície Web (DNS + TLS + HTTP)",
+            "domain": host,
+            "url": url,
+            "surface_score": surface_score,
+            "grade": grade,
+            "why_this_score": why_this_score,
+            "score_breakdown": score_breakdown,
+            "dns_posture": dns_r,
+            "tls_certificate": tls_r,
+            "http_headers": hdr_r,
+        }
+
+    return {"error": f"Unknown composite suite: {tool_name}"}
+
+
 async def execute_tool_endpoint(request: Request):
-    """Execute any registered MCP tool and return the output with execution metrics."""
+    """Execute any registered MCP tool or composite suite and return output with metrics."""
     tool_name = request.path_params.get("tool_name", "")
 
     try:
@@ -1073,6 +2053,20 @@ async def execute_tool_endpoint(request: Request):
 
     start_time = time.perf_counter()
     try:
+        if tool_name in ("suite_codebase_audit", "suite_domain_surface_audit"):
+            parsed_data = await asyncio.to_thread(_run_composite_suite_sync, tool_name, arguments)
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            raw_text = json.dumps(parsed_data, ensure_ascii=False, indent=2)
+            is_err = isinstance(parsed_data, dict) and "error" in parsed_data
+            return JSONResponse({
+                "tool": tool_name,
+                "success": not is_err,
+                "is_error": is_err,
+                "duration_ms": duration_ms,
+                "data": parsed_data,
+                "raw_text": raw_text,
+            })
+
         call_res = await server.call_tool(tool_name, arguments)
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -1110,6 +2104,105 @@ async def execute_tool_endpoint(request: Request):
             "duration_ms": duration_ms,
             "data": {"error": str(e)},
         }, status_code=500)
+
+
+async def stream_tool_endpoint(request: Request):
+    """Execute any MCP tool or composite suite and stream real-time verbose progress logs via SSE."""
+    tool_name = request.path_params.get("tool_name", "")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    arguments = body.get("arguments", {})
+    if not isinstance(arguments, dict):
+        arguments = {}
+
+    queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    start_time = time.perf_counter()
+
+    def push_log(msg: str) -> None:
+        elapsed = round(time.perf_counter() - start_time, 2)
+        loop.call_soon_threadsafe(queue.put_nowait, ("log", {"t": f"+{elapsed:05.2f}s", "msg": msg}))
+
+    async def worker() -> None:
+        try:
+            guide = TOOL_IO_GUIDES.get(tool_name, {})
+            engine_lbl = guide.get("engine_badge", "MCP Engine")
+            push_log(f"▶ Iniciando `{tool_name}` (Motor: {engine_lbl})...")
+            arg_keys = list(arguments.keys())
+            if arg_keys:
+                preview_args = ", ".join(f"{k}={repr(arguments[k])[:45]}" for k in arg_keys[:5])
+                push_log(f"⚙ Parâmetros: {preview_args}")
+            else:
+                push_log("⚙ Execução direta sem parâmetros obrigatórios.")
+
+            if tool_name in ("suite_codebase_audit", "suite_domain_surface_audit"):
+                parsed_data = await asyncio.to_thread(_run_composite_suite_sync, tool_name, arguments, push_log)
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                raw_text = json.dumps(parsed_data, ensure_ascii=False, indent=2)
+                is_err = isinstance(parsed_data, dict) and "error" in parsed_data
+            else:
+                push_log(f"⏳ Invocando motor MCP `{tool_name}` no servidor...")
+                call_res = await server.call_tool(tool_name, arguments)
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                raw_text = ""
+                parsed_data = None
+                if call_res.content:
+                    raw_text = call_res.content[0].text
+                    try:
+                        parsed_data = json.loads(raw_text)
+                    except Exception:
+                        parsed_data = raw_text
+                is_err = getattr(call_res, "is_error", False)
+                if isinstance(parsed_data, dict) and "error" in parsed_data:
+                    is_err = True
+                if is_err:
+                    err_msg = parsed_data.get("error") if isinstance(parsed_data, dict) else str(parsed_data)
+                    push_log(f"❌ Erro em {duration_ms}ms: {err_msg}")
+                else:
+                    push_log(f"✅ Concluído em {duration_ms}ms ({len(raw_text)} bytes).")
+
+            loop.call_soon_threadsafe(queue.put_nowait, ("result", {
+                "tool": tool_name,
+                "success": not is_err,
+                "is_error": is_err,
+                "duration_ms": duration_ms,
+                "data": parsed_data,
+                "raw_text": raw_text,
+            }))
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            push_log(f"💥 Exceção em {duration_ms}ms: {exc}")
+            loop.call_soon_threadsafe(queue.put_nowait, ("result", {
+                "tool": tool_name,
+                "success": False,
+                "is_error": True,
+                "error": str(exc),
+                "duration_ms": duration_ms,
+                "data": {"error": str(exc)},
+            }))
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    async def event_generator():
+        task = asyncio.create_task(worker())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                ev_name, payload = item
+                yield f"event: {ev_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    })
 
 
 async def memory_timeline_endpoint(request: Request):
@@ -1614,9 +2707,28 @@ async def artex_antigravity_chat_endpoint(request: Request):
     return JSONResponse(res, status_code=status_code)
 
 
+async def workspace_samples_endpoint(request: Request):
+    """List workspace directories, manifests, and uploaded binary samples for quick input selection."""
+    root = Path(__file__).resolve().parent.parent.parent.parent
+    samples: list[dict[str, str]] = []
+    for rel in ("src", "pyproject.toml", "requirements.txt", "package.json", ".mcp_memory/uploads"):
+        p = root / rel
+        if p.exists():
+            samples.append({"label": rel, "path": rel, "kind": "dir" if p.is_dir() else "file"})
+    if UPLOAD_DIR.exists():
+        for entry in sorted(UPLOAD_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)[:12]:
+            samples.append({
+                "label": f"upload: {entry.name}",
+                "path": str(entry),
+                "kind": "dir" if entry.is_dir() else "file",
+            })
+    return JSONResponse({"samples": samples})
+
+
 routes = [
     Route("/", endpoint=index_endpoint, methods=["GET"]),
     Route("/api/info", endpoint=info_endpoint, methods=["GET"]),
+    Route("/api/workspace/samples", endpoint=workspace_samples_endpoint, methods=["GET"]),
     Route("/api/skills", endpoint=skills_endpoint, methods=["GET"]),
     Route("/api/tools", endpoint=tools_endpoint, methods=["GET"]),
     Route("/api/tools/abort", endpoint=abort_tool_endpoint, methods=["POST"]),
@@ -1626,6 +2738,7 @@ routes = [
     Route("/api/reports/download-docx", endpoint=download_docx_endpoint, methods=["GET"]),
     Route("/api/stress-test/export-kit", endpoint=download_stress_kit_endpoint, methods=["GET"]),
     Route("/api/tools/{tool_name}/execute", endpoint=execute_tool_endpoint, methods=["POST"]),
+    Route("/api/tools/{tool_name}/stream", endpoint=stream_tool_endpoint, methods=["POST"]),
     Route("/api/stealth/status", endpoint=stealth_status_endpoint, methods=["GET"]),
     Route("/api/stealth/configure", endpoint=stealth_configure_endpoint, methods=["POST"]),
     Route("/api/stealth/test", endpoint=stealth_test_endpoint, methods=["POST"]),

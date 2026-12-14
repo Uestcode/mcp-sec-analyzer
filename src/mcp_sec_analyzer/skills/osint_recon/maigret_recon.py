@@ -22,43 +22,44 @@ logger = logging.getLogger("mcp_sec_analyzer.osint.maigret")
 def get_maigret_stats() -> dict[str, Any]:
     """Retrieve database statistics and coverage metrics from the local Maigret OSINT database."""
     try:
-        from maigret.sites import MaigretDatabase
+        import maigret as _maigret
 
-        db_path = Path.home() / ".maigret" / "data.json"
+        home_db = Path.home() / ".maigret" / "data.json"
+        bundled_db = Path(_maigret.__file__).resolve().parent / "resources" / "data.json"
+        db_path = home_db if home_db.exists() else bundled_db
+
         if not db_path.exists():
-            # Run quick update if database file does not exist yet
-            subprocess.run(
-                [sys.executable, "-m", "maigret", "--force-update"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
+            return {
+                "status": "error",
+                "error": "Maigret data.json not found locally.",
+                "message": "Base local do Maigret não encontrada.",
+            }
 
-        db = MaigretDatabase()
-        if db_path.exists():
-            db.load_from_file(str(db_path))
+        raw = json.loads(db_path.read_text(encoding="utf-8", errors="replace"))
+        sites = raw.get("sites", {})
+        engines = raw.get("engines", {})
+        raw_tags = raw.get("tags", [])
 
-        stats_text = db.get_db_stats() if hasattr(db, "get_db_stats") else ""
-        total_sites = len(db.sites) if hasattr(db, "sites") else 8000
+        tag_counts: dict[str, int] = {}
+        if isinstance(sites, dict):
+            for site_obj in sites.values():
+                if isinstance(site_obj, dict):
+                    for t in site_obj.get("tags", []) or []:
+                        tag_counts[t] = tag_counts.get(t, 0) + 1
 
-        # Extract top tags if available
-        tags_list = []
-        if hasattr(db, "_tags"):
-            if isinstance(db._tags, dict):
-                tags_list = sorted(
-                    [{"tag": k, "sites_count": len(v)} for k, v in db._tags.items()],
-                    key=lambda x: x["sites_count"],
-                    reverse=True,
-                )[:25]
-            elif isinstance(db._tags, list):
-                tags_list = [{"tag": str(t)} for t in db._tags[:25]]
+        tags_list = sorted(
+            [{"tag": k, "sites_count": v} for k, v in tag_counts.items()],
+            key=lambda x: x["sites_count"],
+            reverse=True,
+        )[:25]
 
         return {
             "status": "success",
-            "total_supported_sites": total_sites,
+            "total_supported_sites": len(sites) if isinstance(sites, dict) else 0,
+            "total_engines": len(engines) if isinstance(engines, dict) else 0,
+            "total_tags": len(raw_tags) if isinstance(raw_tags, (list, dict)) else len(tag_counts),
             "database_file": str(db_path),
             "top_categories_tags": tags_list,
-            "raw_stats_summary": stats_text,
         }
     except Exception as e:
         logger.error(f"Failed to fetch Maigret database stats: {e}")

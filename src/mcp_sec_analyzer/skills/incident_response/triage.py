@@ -3,7 +3,25 @@
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
+
+
+def _extract_iocs_from_text(text: str) -> list[str]:
+    """Extract IPs, CVEs, hashes, URLs, and Linux/SSH paths from incident narrative."""
+    found: list[str] = []
+    patterns = [
+        r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?\d\d?)\b",
+        r"\bCVE-\d{4}-\d{4,8}\b",
+        r"https?://[^\s'\"<>]+",
+        r"\b[0-9a-fA-F]{64}\b",
+        r"/(?:root|etc|var|tmp|home)/[a-zA-Z0-9_.\-/]+",
+    ]
+    for pat in patterns:
+        for m in re.findall(pat, text, re.IGNORECASE):
+            if m not in found:
+                found.append(m)
+    return found
 
 
 def triage_security_incident(
@@ -12,41 +30,54 @@ def triage_security_incident(
     observed_iocs: list[str] | str | None = None,
     data_exfiltration_suspected: bool = False,
 ) -> dict[str, Any]:
-    """Execute structured incident triage, severity classification, and containment planning (NIST SP 800-61r2)."""
-    assets = [affected_assets] if isinstance(affected_assets, str) else affected_assets
-    iocs = [observed_iocs] if isinstance(observed_iocs, str) else (observed_iocs or [])
+    """Execute dynamic incident triage with automatic IOC extraction, MITRE ATT&CK mapping, and NIST SP 800-61r2 containment."""
+    assets = [a.strip() for a in (affected_assets.split(",") if isinstance(affected_assets, str) else affected_assets) if a.strip()]
+    manual_iocs = [i.strip() for i in (observed_iocs.split(",") if isinstance(observed_iocs, str) else (observed_iocs or [])) if i.strip()]
+    auto_iocs = _extract_iocs_from_text(incident_description)
+    all_iocs = list(dict.fromkeys(manual_iocs + auto_iocs))
 
     desc_lower = incident_description.lower()
 
     # Determine Severity (P1 to P4)
-    if data_exfiltration_suspected or any(k in desc_lower for k in ("ransomware", "domain controller", "database leak", "root compromise")):
+    if data_exfiltration_suspected or any(k in desc_lower for k in ("ransomware", "domain controller", "database leak", "root compromise", "data leak")):
         severity = "P1 - Critical"
-        escalation_timeline = "Immediate (within 15 minutes). Notify CISO, legal, and executive team."
-    elif any(k in desc_lower for k in ("privilege escalation", "lateral movement", "c2", "production down")):
+        escalation_timeline = "Imediato (<= 15 min). Notificar CISO, jurídico e liderança executiva."
+    elif any(k in desc_lower for k in ("privilege escalation", "lateral movement", "c2", "production down", "authorized_keys", "backdoor")):
         severity = "P2 - High"
-        escalation_timeline = "Within 1 hour. Assemble active Incident Response War Room."
-    elif any(k in desc_lower for k in ("phishing", "unauthorized login", "malware contained", "suspicious scan")):
+        escalation_timeline = "Até 1 hora. Acionar War Room de Resposta a Incidentes."
+    elif any(k in desc_lower for k in ("phishing", "unauthorized login", "malware contained", "suspicious scan", "ssh", "brute")):
         severity = "P3 - Medium"
-        escalation_timeline = "Within 4 hours. Assign to security operations analyst."
+        escalation_timeline = "Até 4 horas. Atribuir ao analista SOC de plantão."
     else:
         severity = "P4 - Low"
-        escalation_timeline = "Within 24 hours. Standard ticket workflow."
+        escalation_timeline = "Até 24 horas. Fluxo padrão de ticket."
 
-    # Immediate Containment Checklist
+    # Dynamic MITRE ATT&CK mapping from narrative
+    from ..threat_intel.intel import map_mitre_attack
+    mitre_mapped = map_mitre_attack(incident_description).get("results", [])
+    mitre_techniques = [
+        f"{m['technique_id']} ({m['name']})"
+        for m in mitre_mapped
+        if isinstance(m, dict) and "technique_id" in m
+    ][:5]
+
+    # Dynamic asset-aware containment actions
     containment_actions = [
-        "Isolate affected host(s) at network level (quarantine VLAN or host firewall rule).",
-        "Revoke active sessions and force password/MFA reset for compromised user accounts.",
-        "Add observed IOCs (IPs, domains, hashes) to perimeter firewall, EDR, and DNS blocklists.",
+        f"Isolar na rede os ativos afetados ({', '.join(assets) or 'host alvo'}) via VLAN de quarentena ou firewall.",
+        "Revogar sessões ativas e rotacionar credenciais/chaves associadas aos ativos comprometidos.",
     ]
+    if all_iocs:
+        containment_actions.append(f"Bloquear e buscar no SIEM/EDR os {len(all_iocs)} IOCs identificados: {', '.join(all_iocs[:6])}.")
+    if any(k in desc_lower for k in ("ssh", "authorized_keys", "bastion", "jumpbox")):
+        containment_actions.append("Auditar `~/.ssh/authorized_keys`, logs `/var/log/auth.log` e invalidar chaves SSH não reconhecidas.")
     if data_exfiltration_suspected:
-        containment_actions.append("Halt unauthorized outbound data egress tunnels and restrict external API keys.")
+        containment_actions.append("Bloquear túneis de egresso não autorizados e rotacionar segredos/API keys imediatamente.")
 
-    # Forensic Evidence Preservation
     evidence_checklist = [
-        "Capture volatile memory (RAM dump) before rebooting or powering down the machine.",
-        "Preserve snapshot or bit-stream forensic image of storage drives.",
-        "Export and lock central logs (Windows Event Logs, syslog, cloud audit trails, firewall logs).",
-        "Document chain of custody for all acquired artifacts with SHA-256 hashes.",
+        "Capturar memória volátil (RAM dump) antes de desligar ou reiniciar o(s) ativo(s).",
+        "Preservar snapshot ou imagem forense dos discos.",
+        "Coletar logs centralizados (auth/syslog, cloud audit, WAF/Cloudflare, firewall).",
+        "Registrar hashes SHA-256 de todas as evidências na cadeia de custódia.",
     ]
 
     return {
@@ -55,10 +86,12 @@ def triage_security_incident(
         "escalation_sla": escalation_timeline,
         "affected_assets_count": len(assets),
         "affected_assets": assets,
-        "iocs_recorded": iocs,
+        "iocs_recorded": all_iocs,
+        "auto_extracted_iocs_count": len(auto_iocs),
+        "mapped_mitre_techniques": mitre_techniques,
         "immediate_containment_playbook": containment_actions,
         "evidence_preservation_checklist": evidence_checklist,
-        "next_phase": "Eradication & Root-Cause Investigation",
+        "next_phase": "Erradicação & Análise de Causa Raiz (NIST SP 800-61r2)",
     }
 
 
@@ -68,71 +101,74 @@ def generate_incident_comms(
     current_status: str = "Contained",
     audience: str = "technical",
 ) -> dict[str, Any]:
-    """Generate professional security incident communications tailored by audience (Executive, Technical, Customer)."""
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M UTC")
+    """Generate context-aware incident communications enriched with extracted IOCs and memory timeline."""
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    extracted_iocs = _extract_iocs_from_text(incident_summary)
 
-    if audience.lower() == "executive":
+    # Pull recent knowledge findings from unified_memory if available
+    memory_notes: list[str] = []
+    try:
+        from ...core.memory import unified_memory
+        rec = unified_memory.recall(limit=4)
+        for item in rec:
+            memory_notes.append(f"- [{item.get('category', 'note')}] {item.get('title', '')}")
+    except Exception:
+        pass
+
+    ioc_block = "\n".join(f"- `{i}`" for i in extracted_iocs) if extracted_iocs else "- Nenhum IOC explícito informado no resumo."
+    mem_block = "\n".join(memory_notes) if memory_notes else "- Sem registros adicionais na memória SQLite."
+
+    aud = audience.lower()
+    if aud == "executive":
         template = f"""# EXECUTIVE BRIEFING: Security Incident [{incident_id}]
-**Date/Time:** {now_str}  
-**Status:** {current_status}  
+**Date/Time:** {now_str} | **Status:** {current_status}
 
 ## 1. Executive Summary
 {incident_summary}
 
-## 2. Business Impact Assessment
-- Operations: Systems isolated to protect core business workflows.
-- Financial / Regulatory: Assessment underway regarding compliance notification obligations.
+## 2. Scope & Observed Indicators
+- **IOCs Extraídos:** {len(extracted_iocs)} ({', '.join(extracted_iocs[:5]) if extracted_iocs else 'nenhum'})
+- **Registros Correlacionados na Memória:**
+{mem_block}
 
-## 3. Current Mitigation Actions
-- Threat contained by the Security Operations and Incident Response teams.
-- Active investigation ongoing to verify complete eradication.
-
-## 4. Next Milestone & Update
-Next executive status update scheduled in 2 hours.
+## 3. Mitigation & Next Milestone
+- Active containment controls verified; forensics preservation in progress.
+- Next executive checkpoint scheduled in 2 hours.
 """
-    elif audience.lower() == "customer":
+    elif aud == "customer":
         template = f"""# CUSTOMER SECURITY ADVISORY: Notice Regarding Incident [{incident_id}]
-**Date:** {now_str}  
+**Date:** {now_str} | **Status:** {current_status}
 
-Dear Valued Customers and Partners,
+Dear Customers and Partners,
 
-We are writing to provide a transparent update regarding a security event that our operations team recently identified and addressed.
-
-**What Happened:**
+We are sharing a status update regarding incident **{incident_id}**:
 {incident_summary}
 
-**What We Did:**
-Our security team took immediate corrective action to secure the affected environment, isolate impacted components, and enhance our monitoring controls. The situation is currently {current_status}.
-
-**What You Should Do:**
-As a standard security precaution, we recommend reviewing your account credentials and ensuring multi-factor authentication (MFA) remains enabled across all user profiles.
-
-We maintain a strict commitment to data security and will provide further updates as our investigation concludes.
+Our security engineering team implemented isolation and remediation controls. Currently the event status is **{current_status}**. As a standard precaution, we recommend verifying MFA and rotating exposed API credentials if applicable.
 """
-    else:  # Technical post-mortem
-        template = f"""# TECHNICAL POST-MORTEM & ROOT CAUSE ANALYSIS: [{incident_id}]
-**Date:** {now_str} | **Status:** {current_status}  
+    else:
+        template = f"""# TECHNICAL POST-MORTEM & INCIDENT BRIEF: [{incident_id}]
+**Date:** {now_str} | **Status:** {current_status}
 
-## 1. Incident Overview & Technical Scope
+## 1. Incident Scope
 {incident_summary}
 
-## 2. Chronological Timeline of Events
-- T0 (Detection): Anomaly triggered on telemetry stream.
-- T1 (Triage): Incident severity classified; War Room formed.
-- T2 (Containment): Compromised network interfaces and credentials isolated.
-- T3 (Current): Post-incident eradication and system integrity verification.
+## 2. Extracted Indicators (IOCs)
+{ioc_block}
 
-## 3. Root Cause Analysis (RCA)
-Detailed technical vector under examination. Evidence preserved for digital forensics.
+## 3. Correlated Investigation Memory
+{mem_block}
 
-## 4. Preventive & Corrective Actions
-1. Deploy strict egress filtering and credential rotation.
-2. Implement automated detection rules for observed behavior.
-3. Review architectural trust boundaries to prevent recurrence.
+## 4. Recommended Corrective Actions
+1. Enforce blocklist & SIEM rules for extracted IOCs.
+2. Rotate SSH keys / credentials on impacted hosts and validate integrity.
+3. Archive timeline via `export_investigation_report`.
 """
 
     return {
         "incident_id": incident_id,
-        "audience": audience.lower(),
+        "audience": aud,
+        "extracted_iocs": extracted_iocs,
+        "correlated_memory_count": len(memory_notes),
         "rendered_communication": template.strip(),
     }

@@ -8,8 +8,32 @@ import re
 from typing import Any
 
 
+def _parse_dockerfile_instructions(content: str) -> list[tuple[int, str]]:
+    """Join line-continued Dockerfile instructions (handling trailing \\) and return (start_line, full_instruction)."""
+    instructions: list[tuple[int, str]] = []
+    buffer = ""
+    start_line = 0
+    for idx, raw in enumerate(content.splitlines(), start=1):
+        stripped = raw.strip()
+        if not buffer and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.startswith("#") and buffer:
+            continue
+        if not buffer:
+            start_line = idx
+        if stripped.endswith("\\"):
+            buffer += stripped[:-1].strip() + " "
+        else:
+            buffer += stripped
+            instructions.append((start_line, buffer.strip()))
+            buffer = ""
+    if buffer:
+        instructions.append((start_line, buffer.strip()))
+    return instructions
+
+
 def audit_dockerfile(dockerfile_path_or_content: str) -> dict[str, Any]:
-    """Audit Dockerfile against container security and CIS benchmark hardening practices."""
+    """Audit Dockerfile against CIS Container Benchmarks parsing multi-line instructions and stages."""
     path = Path(dockerfile_path_or_content)
     if path.exists() and path.is_file():
         content = path.read_text(encoding="utf-8", errors="ignore")
@@ -18,46 +42,81 @@ def audit_dockerfile(dockerfile_path_or_content: str) -> dict[str, Any]:
         content = dockerfile_path_or_content
         source_name = "raw_content"
 
-    lines = content.splitlines()
+    instructions = _parse_dockerfile_instructions(content)
     findings = []
 
-    has_user_instruction = False
-    has_healthcheck = False
+    stages: list[dict[str, Any]] = []
+    current_stage: dict[str, Any] = {"name": "default", "has_nonroot_user": False, "has_healthcheck": False}
 
-    for line_no, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-
-        # Check FROM latest or unpinned
-        from_match = re.match(r"^FROM\s+([^\s]+)", line, re.IGNORECASE)
+    for line_no, line in instructions:
+        # Check FROM directive (new build stage)
+        from_match = re.match(r"^FROM\s+([^\s]+)(?:\s+AS\s+([^\s]+))?", line, re.IGNORECASE)
         if from_match:
+            if stages or current_stage["has_nonroot_user"] or current_stage["has_healthcheck"]:
+                stages.append(current_stage)
+            stage_name = from_match.group(2) or f"stage_{len(stages) + 1}"
+            current_stage = {"name": stage_name, "has_nonroot_user": False, "has_healthcheck": False}
             base_image = from_match.group(1)
-            if ":latest" in base_image or ":" not in base_image:
+            if base_image.lower() != "scratch" and (":latest" in base_image.lower() or (":" not in base_image and "@" not in base_image)):
                 findings.append({
                     "rule": "Unpinned Base Image Tag",
                     "severity": "Medium",
                     "line": line_no,
-                    "snippet": line,
+                    "snippet": line[:140],
                     "remediation": "Pin specific version tags or digests (e.g., python:3.11-slim@sha256:...)",
                 })
+            continue
 
         # Check USER directive
-        if re.match(r"^USER\s+", line, re.IGNORECASE):
-            if "root" in line.lower():
+        user_match = re.match(r"^USER\s+([^\s]+)", line, re.IGNORECASE)
+        if user_match:
+            usr = user_match.group(1).strip().lower()
+            if usr in ("root", "0", "0:0"):
                 findings.append({
                     "rule": "Container Configured Explicitly as Root",
                     "severity": "High",
                     "line": line_no,
-                    "snippet": line,
+                    "snippet": line[:140],
                     "remediation": "Create and switch to a dedicated non-root user (e.g. USER appuser).",
                 })
+                current_stage["has_nonroot_user"] = False
             else:
-                has_user_instruction = True
+                current_stage["has_nonroot_user"] = True
+            continue
 
         # Check HEALTHCHECK
         if re.match(r"^HEALTHCHECK\s+", line, re.IGNORECASE):
-            has_healthcheck = True
+            if not re.match(r"^HEALTHCHECK\s+NONE\b", line, re.IGNORECASE):
+                current_stage["has_healthcheck"] = True
+            continue
+
+        # Check ADD with remote URL or instead of COPY
+        if re.match(r"^ADD\s+https?://", line, re.IGNORECASE):
+            findings.append({
+                "rule": "Remote URL via ADD Without Checksum Verification",
+                "severity": "High",
+                "line": line_no,
+                "snippet": line[:140],
+                "remediation": "Use curl/wget with SHA-256 verification and COPY for local artifacts.",
+            })
+
+        # Check overly permissive chmod 777 / SSH port
+        if re.search(r"\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx)\b", line, re.IGNORECASE):
+            findings.append({
+                "rule": "World-Writable Permissions (chmod 777)",
+                "severity": "Medium",
+                "line": line_no,
+                "snippet": line[:140],
+                "remediation": "Grant least-privilege permissions (e.g. 750 or 644).",
+            })
+        if re.match(r"^EXPOSE\s+.*\b22\b", line, re.IGNORECASE):
+            findings.append({
+                "rule": "SSH Port (22) Exposed in Container",
+                "severity": "Medium",
+                "line": line_no,
+                "snippet": line[:140],
+                "remediation": "Avoid running SSH daemons inside containers; use orchestrator exec.",
+            })
 
         # Check for piped shell executions
         if re.search(r"(?:curl|wget)[^|]*\|\s*(?:sh|bash)", line, re.IGNORECASE):
@@ -65,7 +124,7 @@ def audit_dockerfile(dockerfile_path_or_content: str) -> dict[str, Any]:
                 "rule": "Blind Shell Execution via Pipe (curl|sh)",
                 "severity": "High",
                 "line": line_no,
-                "snippet": line,
+                "snippet": line[:140],
                 "remediation": "Download, verify hash/signature, and execute scripts in separate steps.",
             })
 
@@ -75,31 +134,35 @@ def audit_dockerfile(dockerfile_path_or_content: str) -> dict[str, Any]:
                 "rule": "Potential Secret Baked into Image Metadata (ENV/ARG)",
                 "severity": "Critical",
                 "line": line_no,
-                "snippet": line,
+                "snippet": line[:140],
                 "remediation": "Use Docker BuildKit secrets (--secret) or runtime secrets managers.",
             })
 
-    if not has_user_instruction:
+    stages.append(current_stage)
+    final_stage = stages[-1] if stages else current_stage
+
+    if not final_stage["has_nonroot_user"]:
         findings.append({
-            "rule": "Missing USER Instruction (Runs as Root by Default)",
+            "rule": "Missing Non-Root USER in Final Stage (Runs as Root by Default)",
             "severity": "High",
             "line": 0,
-            "snippet": "No 'USER' directive found",
-            "remediation": "Add 'USER nonroot' to avoid running processes with host root capabilities.",
+            "snippet": f"Final stage '{final_stage['name']}' ends without non-root USER",
+            "remediation": "Add 'USER nonroot' in the final image stage.",
         })
 
-    if not has_healthcheck:
+    if not final_stage["has_healthcheck"]:
         findings.append({
             "rule": "Missing HEALTHCHECK Directive",
             "severity": "Low",
             "line": 0,
-            "snippet": "No 'HEALTHCHECK' directive found",
+            "snippet": f"Final stage '{final_stage['name']}' has no HEALTHCHECK",
             "remediation": "Define a container HEALTHCHECK to facilitate orchestration resilience.",
         })
 
     return {
         "source": source_name,
-        "total_lines": len(lines),
+        "total_lines": len(content.splitlines()),
+        "stages_analyzed": len(stages),
         "issues_detected": len(findings),
         "findings": findings,
     }
