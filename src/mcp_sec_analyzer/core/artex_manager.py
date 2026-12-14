@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
@@ -16,10 +18,11 @@ import urllib.request
 
 from .artex_antigravity_proxy import AGY_BIN, get_antigravity_models, load_agy_llm_cfg
 
-ARTEX_BIN = Path("/home/ruan-oliveira/.local/bin/artex-cc")
-CLAUDE_BRIDGE_BIN = Path("/home/ruan-oliveira/.local/bin/artex-claude-agy-bridge")
-ARTEX_MCP_SCRIPT = Path("/home/ruan-oliveira/.local/bin/artex-cc-mcp")
-ARTEX_SHARE = Path("/home/ruan-oliveira/.local/share/artex-cc")
+HOME_DIR = Path.home()
+ARTEX_BIN = Path(os.environ.get("ARTEX_BIN") or (HOME_DIR / ".local" / "bin" / "artex-cc"))
+CLAUDE_BRIDGE_BIN = HOME_DIR / ".local" / "bin" / "artex-claude-agy-bridge"
+ARTEX_MCP_SCRIPT = HOME_DIR / ".local" / "bin" / "artex-cc-mcp"
+ARTEX_SHARE = HOME_DIR / ".local" / "share" / "artex-cc"
 PG_HOME = ARTEX_SHARE / "postgres"
 PG_DATA = ARTEX_SHARE / "pgdata"
 PG_LOG = ARTEX_SHARE / "postgres.log"
@@ -49,17 +52,30 @@ def is_port_open(host: str, port: int, timeout: float = 0.4) -> bool:
         return False
 
 
+def _find_pg_ctl() -> Path | None:
+    """Locate pg_ctl in portable ~/.local/share/artex-cc/postgres, system PostgreSQL dirs, or PATH."""
+    portable = PG_HOME / "bin" / "pg_ctl"
+    if portable.exists():
+        return portable
+    for cand in sorted(glob.glob("/usr/lib/postgresql/*/bin/pg_ctl"), reverse=True):
+        if Path(cand).exists():
+            return Path(cand)
+    which_pg = shutil.which("pg_ctl")
+    return Path(which_pg) if which_pg else None
+
+
 def ensure_postgres() -> dict[str, Any]:
     """Start the portable PostgreSQL 16.16 instance if it is not already running."""
     if is_port_open(PG_HOST, PG_PORT):
         return {"running": True, "already_running": True, "port": PG_PORT}
 
-    pg_ctl = PG_HOME / "bin" / "pg_ctl"
-    if not pg_ctl.exists() or not PG_DATA.exists():
-        return {"running": False, "error": "PostgreSQL portátil não inicializado em ~/.local/share/artex-cc."}
+    pg_ctl = _find_pg_ctl()
+    if not pg_ctl or not PG_DATA.exists():
+        return {"running": False, "error": "PostgreSQL não inicializado em ~/.local/share/artex-cc. Execute ./scripts/install_artex.sh."}
 
     env = os.environ.copy()
-    env["LD_LIBRARY_PATH"] = f"{PG_HOME / 'lib'}:{env.get('LD_LIBRARY_PATH', '')}".rstrip(":")
+    if (PG_HOME / "lib").exists():
+        env["LD_LIBRARY_PATH"] = f"{PG_HOME / 'lib'}:{env.get('LD_LIBRARY_PATH', '')}".rstrip(":")
 
     try:
         subprocess.run(

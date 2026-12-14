@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,8 +25,8 @@ from aiohttp import ClientSession, ClientTimeout, web
 UPSTREAM_URL = os.environ.get("ARTEX_UPSTREAM_URL", "http://127.0.0.1:9411")
 LISTEN_HOST = os.environ.get("ARTEX_PROXY_LISTEN_HOST", "127.0.0.1")
 LISTEN_PORT = int(os.environ.get("ARTEX_PROXY_LISTEN_PORT", "9400"))
-AGY_BIN = "/home/ruan-oliveira/.gemini/bin/agy"
-ANTIGRAVITY_CFG = Path("/home/ruan-oliveira/.local/share/artex-cc/data/antigravity-llm.json")
+AGY_BIN = os.environ.get("AGY_BIN") or shutil.which("agy") or str(Path.home() / ".gemini" / "bin" / "agy")
+ANTIGRAVITY_CFG = Path.home() / ".local" / "share" / "artex-cc" / "data" / "antigravity-llm.json"
 
 FALLBACK_AGY_MODELS: list[dict[str, str]] = [
     {"id": "gemini-4-hydrogen-high", "label": "Gemini 4 Hydrogen (High)", "group": "Antigravity Gemini 4"},

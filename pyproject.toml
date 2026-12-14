@@ -5,11 +5,15 @@ description = "MCP Server for Defensive Security, Binary Triage, Reverse Enginee
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "aiohttp>=3.9.0",
     "capstone>=5.0.9",
     "maigret>=0.6.6",
     "mcp>=1.0.0",
     "pefile>=2024.8.26",
     "pyelftools>=0.33",
+    "python-docx>=1.1.0",
+    "python-multipart>=0.0.9",
+    "requests>=2.31.0",
     "starlette>=0.35.0",
     "uvicorn>=0.25.0",
 ]

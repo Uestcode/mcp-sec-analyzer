@@ -116,3 +116,30 @@ uv run python tests/test_hub.py
   }
 }
 ```
+
+
+---
+
+## 💻 Instalação Completa em Outra Máquina Linux (CyberShield v4 + ARTEX-CC)
+
+```bash
+# 1. Clonar o repositório
+git clone https://github.com/Uestcode/mcp-sec-analyzer.git
+cd mcp-sec-analyzer
+
+# 2. Instalar dependências Python (.venv)
+uv sync
+
+# 3. Instalar ARTEX-CC + PostgreSQL 16 portátil + Ponte Multi-Modelo Antigravity
+./scripts/install_artex.sh
+
+# 4. Iniciar o CyberShield v4 + ARTEX-CC (:8000, :9400, :8788, :5433)
+.venv/bin/python web.py
+```
+
+O script `scripts/install_artex.sh` instala automaticamente em `~/.local/` (sem precisar de `sudo`):
+- Binário oficial `artex-cc` (`~/.local/bin/artex-cc`)
+- PostgreSQL 16.16 portátil (`~/.local/share/artex-cc/postgres`, inicializado na porta `5433`)
+- Wrappers portáveis `artex-cc-mcp` e `artex-claude-agy-bridge` (`~/.local/bin/`)
+
+> Certificados CA do proxy MITM e o banco `pgdata/` são gerados automaticamente em cada máquina e permanecem fora do Git por segurança.

@@ -14,7 +14,7 @@ from ...core.memory import unified_memory
 
 def find_active_gemini_conversation() -> str | None:
     """Find the most recently active Antigravity/Gemini conversation ID."""
-    base_brain = Path("/home/ruan-oliveira/.gemini/antigravity/brain")
+    base_brain = Path.home() / ".gemini" / "antigravity" / "brain"
     if not base_brain.exists():
         # Fallback to checking ~/.gemini/antigravity
         return None
@@ -170,7 +170,8 @@ def dispatch_to_gemini_session(
     timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     # Always persist locally in workspace memory
-    workspace_prompt_file = Path("/home/ruan-oliveira/Documentos/Segurança/MCP/mcp-sec-analyzer/.mcp_memory/active_rea_prompt.md")
+    repo_root = Path(__file__).resolve().parents[4]
+    workspace_prompt_file = repo_root / ".mcp_memory" / "active_rea_prompt.md"
     workspace_prompt_file.parent.mkdir(parents=True, exist_ok=True)
     workspace_prompt_file.write_text(prompt_text, encoding="utf-8")
 
@@ -186,7 +187,7 @@ def dispatch_to_gemini_session(
         result["error"] = "Nenhuma conversa ativa do Gemini/Antigravity foi localizada em ~/.gemini/antigravity/brain."
         return result
 
-    messages_dir = Path("/home/ruan-oliveira/.gemini/antigravity/brain") / conv_id / ".system_generated" / "messages"
+    messages_dir = Path.home() / ".gemini" / "antigravity" / "brain" / conv_id / ".system_generated" / "messages"
     if not messages_dir.exists():
         try:
             messages_dir.mkdir(parents=True, exist_ok=True)

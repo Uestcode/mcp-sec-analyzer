@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ARTEX_BIN="${ARTEX_BIN:-$HOME/.local/bin/artex-cc}"
+ARTEX_SHARE="${ARTEX_SHARE:-$HOME/.local/share/artex-cc}"
+PG_HOME="$ARTEX_SHARE/postgres"
+PG_DATA="$ARTEX_SHARE/pgdata"
+PG_LOG="$ARTEX_SHARE/postgres.log"
+PG_SOCK="$ARTEX_SHARE"
+ARTEX_DATA="$ARTEX_SHARE/data"
+PG_DSN="postgres://ccartex@127.0.0.1:5433/ccartex?sslmode=disable"
+
+# Locate pg_ctl (portable bundle first, then system PostgreSQL, then PATH)
+PG_CTL="$PG_HOME/bin/pg_ctl"
+if [[ ! -x "$PG_CTL" ]]; then
+  PG_CTL="$(command -v pg_ctl || true)"
+  if [[ -z "$PG_CTL" ]]; then
+    PG_CTL="$(ls -1 /usr/lib/postgresql/*/bin/pg_ctl 2>/dev/null | sort -Vr | head -n1 || true)"
+  fi
+fi
+
+# Ensure PostgreSQL is listening on 127.0.0.1:5433
+if ! python3 -c "import socket; s=socket.create_connection(('127.0.0.1', 5433), 1); s.close()" 2>/dev/null; then
+  if [[ -n "${PG_CTL:-}" && -d "$PG_DATA" ]]; then
+    LD_LIBRARY_PATH="${PG_HOME}/lib:${LD_LIBRARY_PATH:-}" "$PG_CTL" -D "$PG_DATA" -l "$PG_LOG" -o "-h 127.0.0.1 -p 5433 -k $PG_SOCK" start >/dev/null 2>&1 || true
+  fi
+fi
+
+# If web daemon already owns 127.0.0.1:8788, attach throwaway proxy port 0 per ARTEX-CC docs
+PROXY_ADDR="127.0.0.1:8788"
+if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', 8788), 0.5); s.close()" 2>/dev/null; then
+  PROXY_ADDR="127.0.0.1:0"
+fi
+
+exec "$ARTEX_BIN" serve --stdio --pg "$PG_DSN" --data "$ARTEX_DATA" --proxy "$PROXY_ADDR"

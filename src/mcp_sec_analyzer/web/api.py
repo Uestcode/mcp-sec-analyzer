@@ -64,7 +64,8 @@ from ..skills.rea.workspace_exporter import export_reconstructed_workspace as _e
 from ..skills.stress_test.checkout_load import abort_active_stress_test, get_active_stress_status, get_last_stress_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-UPLOAD_DIR = Path("/home/ruan-oliveira/Documentos/Segurança/MCP/mcp-sec-analyzer/.mcp_memory/uploads")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+UPLOAD_DIR = REPO_ROOT / ".mcp_memory" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 SKILL_CATALOG = {
